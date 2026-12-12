@@ -28,13 +28,7 @@ plugin, change its source and let this rebuild:
 
 | Plugin | Source |
 |---|---|
-| external-player-launcher | https://github.com/ravenddddd/external-player-launcher (a fork of [esumaka's](https://github.com/esumaka/external-player-launcher)) |
-| mangaTools | https://github.com/ravenddddd/mangaTools |
 | stashDiscoverLite | https://github.com/ravenddddd/stashDiscoverLite |
-
-Manga Reader used to be a third plugin here. It was folded into Manga Tools —
-the reading half is part of that bundle now — and is no longer built or
-published, so an installed copy is not offered an update.
 
 The workflow lists the sources it builds, one per line, in its `SOURCES`
 variable. Adding a plugin is a line there and nothing else — the last path
@@ -83,8 +77,3 @@ the workflows it would otherwise conflict with are only its own.
 
 A plugin's licence is its own and travels with it: the packaged directory carries
 the licence file from its source repository.
-
-**`external-player-launcher` says two different things** — its `LICENCE` file is
-MIT (which is what GitHub reports, and what is shipped here), while its
-`package.json` declares `MPL-2.0`. Worth asking upstream about; either way this
-fork is public and its changes are visible, which satisfies both.

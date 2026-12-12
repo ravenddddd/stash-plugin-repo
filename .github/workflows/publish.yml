@@ -1,12 +1,11 @@
 name: Publish plugins
 
-# Two repositories per plugin, and one direction of travel:
+# One repository per plugin, and one direction of travel:
 #
-#   ravenddddd/mangaTools                 ┐ the plugins' sources, one repository
-#   ravenddddd/external-player-launcher   ┘ each
+#   ravenddddd/stashDiscoverLite          the plugin's source
 #                 │  cloned and built here
 #                 ▼
-#   ravenddddd/stash-plugin-repo          the built plugins + the index Stash reads
+#   ravenddddd/stash-plugin-repo          the built plugin + the index Stash reads
 #
 # The build happens *here*, in the repository that publishes, rather than in each
 # source repository pushing its output across. That is a deliberate choice and it
@@ -40,8 +39,6 @@ env:
   # Every plugin's source repository, one per line. The last path segment is the
   # plugin's ID and the name of its directory under plugins/.
   SOURCES: |
-    ravenddddd/external-player-launcher
-    ravenddddd/mangaTools
     ravenddddd/stashDiscoverLite
 
 jobs:
