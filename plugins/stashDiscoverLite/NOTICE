@@ -1,0 +1,24 @@
+stashDiscoverLite
+Copyright (C) 2026 ravenddddd (stashDiscoverLite)
+Copyright (C) 2026 k6cc (original stashDiscover)
+
+License: AGPL-3.0-only (see LICENSE and LICENSES/AGPL-3.0-only.txt)
+
+The combined work is distributed under the GNU Affero General Public License,
+version 3. It includes this fork's original code and the copies under
+src/native/. Portions derived from stashDiscover remain under the MIT licence,
+whose text and copyright notice are retained in LICENSES/MIT.txt; that licence
+is not an alternative licence for the combined work.
+
+Third-party components:
+
+- Stash (https://github.com/stashapp/stash), revision
+  9e9ad972643320e737c711884f10e4285f0f3a88 (2026-10-26): the user-interface
+  code under src/native/ is derived from it, under AGPL-3.0. Each file keeps a
+  header naming its origin; changes are limited to import paths and small
+  shims for the plugin runtime.
+- Font Awesome Free icon "user" by Fonticons, Inc.
+  (https://fontawesome.com), licensed under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/): assets/performer.svg, copied
+  from Stash's internal/static/performer_sfw/performer.svg so a source
+  performer without a picture gets the same placeholder a library page would.

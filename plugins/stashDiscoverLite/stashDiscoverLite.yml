@@ -1,0 +1,67 @@
+# stashDiscoverLite — a fork of stashDiscover (k6cc/stash-jav-tools).
+#
+# The plugin ID comes from this file's name, not from a config field. Everything
+# under ui.* is loaded relative to this file; `exec` is the process Stash spawns
+# for every operation and task the plugin runs.
+#
+# Kept deliberately separate from the upstream plugin: a different ID means a
+# different configuration namespace, its own storage keys and a different
+# route, so both can be installed without sharing any state.
+name: stashDiscoverLite
+description: Finds scenes on your stash-box instances that your library doesn't own yet — a Discover tab on performer, studio and tag pages, plus a Discover page for new releases from the performers, studios and tags you follow. Browse, save, and look for download sources. A fork of k6cc's stashDiscover.
+version: 1.0.0
+url: https://github.com/ravenddddd/stashDiscoverLite
+errLog: info
+
+tasks:
+  - name: Sync
+    description: Refresh the subscription feed from the sources you subscribe to
+    defaultArgs:
+      mode: task
+      task: Sync
+  - name: Scan
+    description: Internal - crawl one entity's filmography into the catalog (started from a performer, studio or tag tab; a bare run does nothing)
+    defaultArgs:
+      mode: task
+      task: Scan
+  - name: Trailer
+    description: Internal - download one scene's preview trailer into the plugin cache (started by the scene dialog; a bare run does nothing)
+    defaultArgs:
+      mode: task
+      task: Trailer
+  # Internal: one stash-box request run as a job so Stash's queue serializes
+  # it and the reader can cancel it. The plugin submits it with a request id;
+  # running it from the Tasks page with no arguments is a no-op.
+  - name: Request
+    description: Internal - one stash-box request for the plugin (a bare run does nothing)
+    defaultArgs:
+      mode: task
+      task: Request
+  # A click on this one from Stash's Tasks page rehearses: it finds and counts
+  # the records carrying the plugin's field and writes nothing. A real clear is
+  # started from the plugin settings, which passes dryRun=false.
+  - name: ClearFields
+    description: Internal - count the records carrying the plugin's custom field (a real clear starts in the plugin settings)
+    defaultArgs:
+      mode: task
+      task: ClearFields
+      dryRun: "true"
+
+exec:
+  - python
+  - "{pluginDir}/stashDiscoverLite.py"
+
+interface: raw
+
+ui:
+  javascript:
+    - stashDiscoverLite.js
+  css:
+    - react-datepicker.css
+    - stashDiscoverLite.css
+  # Only the directories named here are served at /plugin/stashDiscoverLite/assets/.
+  # The old upstream manifest mapped the whole plugin directory, which published the
+  # Python sources and every file beside them anonymously; this mapping stays narrow
+  # and serves the card's placeholder images and the compiled scraper rules.
+  assets:
+    /: assets

@@ -1,0 +1,3083 @@
+/*
+ * The shapes and tokens every surface shares: the document's scrollbar
+ * compensation, the theme tokens, and the one class the plugin's own
+ * components hand to native markup. It comes first in the order, so nothing
+ * here may depend on a later file.
+ */
+
+/*
+ * Keep the scrollbar's gutter reserved while the scene dialog is open. The
+ * dialog puts `modal-open` on the body, which hides the scrollbar; without a
+ * reserved gutter the page widens by its width and every row reflows — the
+ * "page jumps" flicker on open and close. `scrollbar-gutter` alone does not
+ * survive `overflow: hidden`, and Bootstrap's estimate is not the width a
+ * custom-themed scrollbar takes, so the exact width is measured when the
+ * dialog opens (see `rememberScrollbarWidth`) and used here instead.
+ */
+body.sdl-dialog-metrics.modal-open {
+  padding-right: var(--sdl-scrollbar-width, 0px) !important;
+}
+
+/*
+ * The plugin's palette. `--primary` and `--secondary` are the host's own
+ * variables and are read directly; the two named values here are copies of
+ * Stash's compiled SCSS (its muted grey and its card background) because the
+ * host exposes no variable for either. Muted text wears Stash's `.text-muted`
+ * instead, so a theme can repaint it; `--sdl-muted` is left to the places a
+ * class cannot colour — the source status dot, two focus outlines, and the
+ * native pager's disabled glyphs. The `sx` tones derive from the text colour
+ * (`currentColor`): the text tone is for the small icons that should dim with
+ * the text (the carets, the grips and the overview's kind mark), the line tone
+ * for two hairlines; a theme that repaints the text moves them as well.
+ * Defined globally because settings pages and dialogs sit outside the Discover
+ * page's own wrapper.
+ */
+:root {
+  --sdl-muted: #bfccd6;
+  --sdl-card-2: #30404d;
+  --sdl-sx-text: color-mix(in srgb, currentColor 65%, transparent);
+  --sdl-sx-line: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+/* Every button the plugin renders carries this class (see native/stash.ts):
+   a translated label must not break onto two lines in a narrow column. */
+.sdl-btn {
+  white-space: nowrap;
+}
+
+
+/* The Discover tab injected into a Stash entity page. */
+
+/* The glyph in the injected tab: sized like the text it sits beside, coloured
+   by the tab's own state, with the label's spacing handled here rather than
+   by Stash's `.fa-icon` margin. */
+.sdl-tab-icon {
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.35rem;
+  vertical-align: -0.08em;
+  fill: currentColor;
+}
+
+.sdl-tab-pane {
+  /* Native tab panes sit 7px lower (shared sidebar-toggle placeholder) and keep an
+     8px gap between the nav-tabs bottom border and the filter toolbar — without this
+     the toolbar overlaps and visually hides the 2px divider line. */
+  padding-top: 15px;
+}
+
+.sdl-tab-pane .page-size-selector {
+  min-width: 74px;
+  flex-shrink: 0;
+}
+
+.sdl-tab-pane .page-size-selector select {
+  width: 100%;
+  min-width: 64px;
+}
+
+/* The list chrome: the toolbar line, the index and pager, the filter rows and their sidebar. */
+
+/* A list with no rows: loading and errors are Stash's own panels, and Stash
+   draws nothing for an empty list, so this class centres the sentence and any
+   actions under it. */
+.sdl-list-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+}
+
+/* A filter switch showing a remembered value: the criterion behind it holds a
+   shape the one-value control cannot draw, and a press writes the shown value
+   back, repairing the filter. */
+
+.sdl-toggle-frozen { opacity: 0.55; }
+
+/* The performers toolbar separates its own filters from the scene filters. */
+.sdl-filter-divider {
+  width: 0;
+  height: 24px;
+  align-self: center;
+  border-left: 1px solid var(--secondary);
+  margin: 0 6px;
+}
+
+.sdl-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Native .page-count's padding ("5.25px 5px 5.25px 15px") plus Stash's own
+   ".pagination .btn.page-count { padding-right: 5px }" are tuned for the
+   the "page X of Y ⌄" label — a bare page number needs symmetric padding
+   to stay visually centered inside the button */
+.sdl-pager .pagination .btn.page-count {
+  padding-left: 10.5px;
+  padding-right: 10.5px;
+}
+
+@media (max-width: 720px) {
+/* A narrower gutter on a small screen, on both sides of the filtered
+     view too (native lists keep their 15px there as well). */
+  .sdl-dp-page .sdl-dp-head,
+  .sdl-dp-page .sdl-dp-content,
+  .sdl-dp-page .sdl-dp-content:has(> .sdl-filter-pane) {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+/* The filter pane stops reserving its 2rem: the content starts at the page
+     gutter like native's, and the toggle hangs in that 1rem instead. */
+  .sdl-dp-page .sdl-filter-pane.hide-sidebar > .sidebar + div,
+  .sdl-dp-page .sdl-filter-pane:not(.hide-sidebar) > .sidebar + div {
+    padding-left: 0;
+  }
+
+/* An open column is an overlay, not a column: it takes no width from the
+     flex row, so the list keeps its full width underneath, like native's
+     fixed sidebar. It stays inside the page (not fixed) so the plugin's own
+     header and tabs are not covered. */
+  .sdl-dp-page .sdl-filter-pane:not(.hide-sidebar) > .sidebar {
+    margin-right: -250px;
+    z-index: 100;
+  }
+
+.sdl-dp-page .sdl-filter-pane:not(.hide-sidebar) > .sidebar + div {
+    width: 100%;
+  }
+
+.sdl-dp-page
+    .sdl-filter-pane.sidebar-pane.hide-sidebar
+    .sidebar-toggle-button-container
+    .sidebar-toggle-button {
+    margin-left: -1rem;
+  }
+}
+
+/* The list's own facts, at the far right of the toolbar row.
+ *
+ * Absolutely placed, not a flex item: Stash's row centres its controls, and an
+ * auto margin would take the free space the centring wants — the whole toolbar
+ * would slide left just to carry one line of text. Taken out of flow, the row
+ * keeps its shape and this sits at its edge. */
+.sdl-list-toolbar {
+  position: relative;
+}
+
+.sdl-toolbar-status {
+  font-size: 13px;
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+/* The retry beside a failed refresh sits on the same line as the sentence. */
+.sdl-toolbar-status .sdl-note-retry {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+@media (max-width: 1050px) {
+/* Once the centred controls reach the edge there is no room for it; the list
+ * it describes is still there. */
+.sdl-toolbar-status {
+    display: none;
+  }
+}
+
+.sdl-tab-footer {
+  display: flex;
+  justify-content: center;
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.sdl-pager {
+  pointer-events: auto;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 8px 0;
+}
+
+.sdl-pager .pagination.btn-group {
+  box-shadow: 0 8px 10px 2px rgb(0 0 0 / 30%);
+}
+
+/* Stash's disabled buttons are 65% opaque, which let the cards behind the
+   sticky footer show through. Keep the solid button and grey the glyph. */
+.sdl-pager .pagination .btn:disabled {
+  opacity: 1;
+  color: var(--sdl-muted);
+}
+
+.page-count-container.sdl-page-count {
+  position: relative;
+  display: inline-block;
+}
+
+.page-count-container.sdl-page-count > .dropdown-menu,
+.page-count-container.sdl-page-count > .popover {
+  position: absolute;
+  top: auto;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 4px;
+}
+
+.page-count-container.sdl-page-count > .dropdown-menu {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* The subscription switch beside Stash's own name icons.
+   Drawn the way Stash draws its organized button, which sits in the same row on
+   a studio page: one `minimal` button, the on colour left to `button.minimal`,
+   and hover/focus left to it too — so the glyph brightens and takes the chip
+   on hover exactly as every other minimal button does. The one rule is the off
+   colour, written with one more class than `.organized-button.not-organized`
+   so it outranks Bootstrap's `.btn-secondary:focus` — the rule that otherwise
+   turns the glyph white the moment it is clicked — while Stash's
+   `button.minimal:hover` still outranks it.
+   The two spans the buttons are mounted into carry no styling of ours. They
+   exist because React needs a container it owns inside a row it does not, and
+   a plain span lays the button out exactly as the heart beside it: styling
+   `inline-flex` on the title row's span put the glyph a pixel and a half below
+   the heart. */
+button.sdl-state-btn.is-off { color: rgba(191, 204, 214, 0.5); }
+
+/*
+ * The state section in Stash's list sidebars (features/entity/state-filter-*).
+ *
+ * The markup is Stash's own section markup, so almost nothing is styled here —
+ * only the two things that are ours. The heading carries the plugin's mark,
+ * dimmed, because the sidebar's sections look identical and nothing else says
+ * which one a plugin drew. The rows fix one Stash behaviour: `.label-group` is
+ * a flex box and `.fa-icon` may shrink when a label is long, which squeezes the
+ * plus into a sliver instead of truncating the label — the same rule Stash's
+ * own rows rely on (`flex-shrink: 0`) written here for our rows only, so
+ * Stash's list is not restyled.
+ */
+.sdl-filter-row .label-group .fa-icon {
+  flex-shrink: 0;
+}
+
+.sdl-filter-row a {
+  cursor: pointer;
+}
+
+.sidebar-list-filter .collapse-button .sdl-sidebar-mark {
+  margin-left: 0.35em;
+  opacity: 0.6;
+}
+
+/* The state row in Stash's bulk edit dialogs (features/entity/bulk-state).
+   The row itself is Stash's `.form-group.row` markup, so only the option line
+   needs a rule: a flex box that spaces a choice's glyph off its word, in the
+   value box and in the menu alike (react-select draws both through the same
+   option formatter). The plain-select fallback gets the column's width. */
+.sdl-option {
+  align-items: center;
+  display: flex;
+  gap: 0.45rem;
+}
+
+.sdl-bulk-state .input-control {
+  width: 100%;
+}
+
+/* The value's own glyph, in the place a flag holds in Stash's language row. */
+.sdl-filter-row .sdl-filter-leading,
+.sidebar-list-filter .sdl-filter-leading {
+  margin-right: 0.35em;
+}
+
+/* The state card in Stash's "edit filters" dialog (features/entity/edit-filter-card).
+   Its rows are Stash's own `SelectableFilter` markup and classes, so nothing is
+   styled here beyond the card's own top spacing. */
+.sdl-state-card {
+  margin-top: 0.5rem;
+}
+
+/* The ✕ on the dialog's state chip. `iconSvg` builds a bare <svg> with no size
+   or fill — the tab's icon is sized by its own class — so this is the class the
+   chip needs for its glyph to be visible at all. */
+.sdl-state-chip .sdl-chip-cross {
+  width: 1em;
+  height: 1em;
+  fill: currentColor;
+  vertical-align: -0.125em;
+}
+
+/* The plugin's mark beside a plugin-owned option: the dialog card's title, a
+   sort key in the toolbar's menu, the entity filter dialog's card. The
+   sidebar's section mark has its own class for the collapse-button context;
+   some of these glyphs are hand-built SVGs with no size or fill, so this class
+   carries both. */
+.sdl-plugin-mark {
+  width: 0.85em;
+  height: 0.85em;
+  fill: currentColor;
+  opacity: 0.6;
+  margin-left: 0.35em;
+  vertical-align: -0.08em;
+}
+
+.sdl-dp-content:has(> .sdl-filter-pane) {
+  padding-left: 0;
+}
+
+/* The filter sidebar, inside a plugin page.
+ *
+ * Not invented: this is Stash's own "embedded list" variant. Its stylesheet
+ * has two shapes for a filter column — the page-level one (`position: fixed`
+ * against the app chrome, `Shared/styles.scss:892`) and the one it uses when
+ * a list lives inside a details page (`Shared/styles.scss:1043`, the
+ * `.detail-body` block). A plugin page is the second kind: it sits inside
+ * Stash's content area, under the plugin's own header row and tab strip.
+ *
+ * The rules below restate the `.detail-body` block against our container, with
+ * the values it uses, minus the two it only needs because a details page
+ * carries its own header height and gutter:
+ *
+ *   .detail-body .sidebar           → position: sticky, align-self: flex-start,
+ *                                     max-height + overflow, top aligned
+ *   .detail-body .sidebar-pane
+ *     :not(.hide-sidebar) > :nth-child(2) { margin-left: 0 }
+ *   .detail-body .sidebar-pane.hide-sidebar > :nth-child(2) { padding-left: 15px }
+ *
+ * Nothing here sets a colour, a border or a width: those stay the top-level
+ * `.sidebar` rule's.
+ */
+.sdl-filter-pane {
+  align-items: flex-start;
+}
+
+/* Native carries the column down by the navbar's height
+ * (`.sidebar-pane .sidebar { margin-top: 48.75px }`), because on a native
+ * page the column starts at the viewport's top. Here the pane already begins
+ * below the page's header, so that offset would indent it a second time.
+ * Two classes, so it wins the tie with native's own selector whatever order
+ * the two stylesheets land in. */
+.sdl-filter-pane.sidebar-pane > .sidebar {
+  margin-top: 0;
+}
+
+/* The toggle hangs in the content's gutter: native pulls it 15px left, which
+ * was the gutter it had. The gutter here is 2rem, and native's own
+ * `.sidebar-pane:not(.hide-sidebar) ... { margin-left: -.5rem }` has to be
+ * beaten, hence the two state selectors rather than one. */
+.sdl-filter-pane.sidebar-pane:not(.hide-sidebar)
+  .sidebar-toggle-button-container
+  .sidebar-toggle-button,
+.sdl-filter-pane.sidebar-pane.hide-sidebar
+  .sidebar-toggle-button-container
+  .sidebar-toggle-button {
+  margin-left: -2rem;
+  /* Native pins the toggle below `$navbar-height + 0.5rem`; the measured
+   * value follows a themed or mobile bar, and keeps the button on the
+   * column's first row (the column starts at the bar's bottom and pads its
+   * content by the same 0.5rem). */
+  top: calc(var(--sdl-stick-top, 48.75px) + 0.5rem);
+}
+
+.sdl-filter-pane > .sidebar {
+  align-self: flex-start;
+  /* The column scrolls by itself, like native's. Stash's top bar is fixed
+   * (48.75px on desktop), so a sticky `top: 0` pins the column's first
+   * section under it; `--sdl-stick-top` is the bar's measured height (see
+   * features/discover/sticky.ts). Pinned below it, the column is at most the
+   * rest of the viewport tall, and its own overflow bar carries the rest —
+   * the toggle button's sticky top lands on its first row. */
+  max-height: calc(100vh - var(--sdl-stick-top, 0px));
+  overflow-y: auto;
+  position: sticky;
+  top: var(--sdl-stick-top, 0px);
+}
+
+/*
+ * Native slides the column out by its own width. That only leaves the screen
+ * when the column starts at the viewport's left edge; a plugin pane starts at
+ * the content gutter, so the same slide leaves part of the column painted over
+ * Stash's page. It is hidden and collapsed here instead: the margin takes the
+ * flex item to zero width, so the content takes the whole pane.
+ */
+.sdl-filter-pane.hide-sidebar > .sidebar {
+  margin-left: -250px;
+  position: static;
+  transition: none;
+  visibility: hidden;
+}
+
+/* The toggle button is absolutely positioned inside the content; native's
+ * content is a positioned ancestor, and this one has to be too. */
+.sdl-filter-pane > .sidebar + div {
+  padding-left: 2rem;
+  position: relative;
+}
+
+/* The column is a flex item here, so native's fixed-layout offset (the one
+ * `.sidebar-pane:not(.hide-sidebar) > :nth-child(2)` adds) is zero — exactly
+ * what native's own `.detail-body` variant says. */
+.sdl-filter-pane:not(.hide-sidebar) > .sidebar + div {
+  margin-left: 0;
+}
+
+.sdl-filter-pane.hide-sidebar > .sidebar + div {
+  padding-left: 2rem;
+  width: auto;
+}
+
+
+/* The plugin's cards — scene and performer — and the marks they wear. */
+
+/* The dimmed marker before a name. The title line is a flex row with its own
+ * gap, so the wrapper carries no margin. */
+.sdl-title-mark {
+  opacity: 0.75;
+}
+
+/* The detail page's title is plain inline text, not a flex row, so the
+   marker spaces itself from the name. */
+.detail-header h2 .sdl-title-mark {
+  margin-right: 0.4rem;
+}
+
+/* The grid layout and the cards' spacing are Bootstrap's: both grids carry
+   `row justify-content-center`, as Stash's own do, and native `.card` spaces
+   every card. Cards get their width from `ui/cards/card-width`. */
+
+/* The card's badge, in Stash's corner-ribbon shape: `rating-banner` gives the
+   geometry and the typography, and the colour comes from `config/ribbon-colors`
+   as an inline style, because no native class names this state. The band's
+   width is fixed: native's width is its padding, sized for "Rating: 5", and a
+   shorter word would slide the band along the corner. The ribbon also sits
+   outside the cover's link, so it must not eat the click. */
+.sdl-card-ribbon {
+  width: 160px;
+  padding: 4px 0;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  /* The grid stops cancelling the gutter here: full-bleed cards overflowed a
+     phone, and native cards sit inside the page's own 15px. */
+  .sdl-dp-page .sdl-dp-content .sdl-scene-grid,
+  .sdl-dp-page .sdl-dp-content .sdl-performer-grid {
+    margin-left: 0;
+    margin-right: 0;
+  }
+}
+
+/* The cutoff lines are the markup's: native `TruncatedText` writes the
+   card's `lineCount` inline, so the density block below changes only type
+   and spacing. */
+@media (max-width: 480px) {
+  .sdl-dp-page .sdl-scene-grid .card-section-title {
+    font-size: 12px;
+    line-height: 1.3;
+    margin-bottom: 2px;
+  }
+
+  .sdl-dp-page .sdl-scene-grid .scene-card__description {
+    font-size: 11px;
+    line-height: 1.35;
+    margin-top: 2px;
+  }
+
+  .sdl-dp-page .sdl-scene-grid .scene-card__date { font-size: 11px; }
+
+  .sdl-dp-page .sdl-scene-grid .card-section { padding: 6px 6px 0; }
+
+  .sdl-dp-page .sdl-scene-grid .scene-card__details { margin-bottom: 4px; }
+
+  .sdl-dp-page .sdl-scene-grid .card-popovers { gap: 4px; }
+
+  .sdl-dp-page .sdl-scene-grid .card-popovers .btn {
+    padding: 1px 5px;
+    min-height: 0;
+    height: 20px;
+    font-size: 10px;
+  }
+
+  .sdl-dp-page .sdl-scene-grid .studio-overlay {
+    top: 4px;
+    right: 4px;
+    font-size: 10.5px;
+    line-height: 1.15;
+    text-align: right;
+  }
+
+  .sdl-dp-page .sdl-scene-grid .scene-specs-overlay {
+    bottom: 4px;
+    right: 4px;
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+
+  .sdl-dp-page .sdl-scene-grid .scene-specs-overlay .overlay-duration {
+    font-size: 10.5px;
+  }
+}
+
+/* Native's card row trades the container's gutter for negative margins, so
+   the grid measures the full window and fits the same number of columns as
+   Stash's own lists. Our gutter is 2rem, so the grid cancels it. */
+.sdl-dp-page .sdl-scene-grid,
+.sdl-dp-page .sdl-performer-grid {
+  margin-left: -2rem;
+  margin-right: -2rem;
+}
+
+/* The scene dialog: its shell, the page arrows, the media carousel and the trailer. */
+
+/* The dialog is Stash's own: .modal/.modal-content/.modal-header/-body/-footer
+   come from the active theme, community themes included. Only what the theme
+   has no opinion about is styled here. */
+.sdl-scene-dialog .modal-dialog {
+  max-width: 860px;
+}
+
+.sdl-scene-dialog .modal-content {
+  /* The hero is full-bleed and must not square off the rounded corners. */
+  overflow: hidden;
+}
+
+.sdl-scene-dialog .modal-header {
+  align-items: center;
+}
+
+.sdl-scene-dialog .modal-title {
+  /* Stash's own dialogs put a plain span in the header; an h4 at Bootstrap's
+     1.5rem reads as a different UI. */
+  font-size: 1.2rem;
+  font-weight: 600;
+  /* The badge is centred against the title's line box, not sat on its
+     baseline, which reads high beside a taller glyph run. */
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.sdl-scene-dialog .sdl-dialog-title-text {
+  /* Truncation lives on the text's own box now that it is a flex item. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sdl-scene-dialog .modal-body {
+  /* Sections own their padding so the carousel can reach the edges. */
+  padding: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.sdl-dialog-nav {
+  /* Outside the dialog, fixed so the body's scrolling cannot move it. Above
+     the dialog (1050) and its backdrop (1040). The round button matches the
+     carousel control inside. */
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1060;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.42;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.sdl-dialog-nav:hover:not(:disabled) {
+  opacity: 0.7;
+  background: rgba(0, 0, 0, 0.85);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.sdl-dialog-nav:disabled { opacity: 0.2; cursor: default; }
+
+@media (max-width: 480px) {
+.sdl-dialog-nav { width: 36px; height: 36px; opacity: 0.35; }
+}
+
+.sdl-carousel {
+  position: relative;
+  width: 100%;
+  background: #000;
+}
+
+/* The stage is fixed: JAV covers are 800x538 and DMM shots vary, so the frame
+   keeps its height and contains each image instead of resizing the dialog.
+   The cap stays below the dialog body's own max-height (100vh - 12rem), so the
+   whole image is visible and the details below are not pushed out of reach. */
+.sdl-carousel .carousel-inner {
+  aspect-ratio: 800 / 538;
+  max-height: min(560px, calc(100vh - 12rem));
+  max-height: min(560px, calc(100dvh - 12rem));
+  background: #000;
+}
+
+.sdl-carousel .carousel-item {
+  height: 100%;
+  background: #000;
+}
+
+.sdl-carousel-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* A screenshot slide opens Stash's lightbox; the button is the slide's whole
+   area, so the image keeps its layout. */
+.sdl-carousel-zoom {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+/* Bootstrap's controls are full-height 15%-wide strips. Keep its markup and
+   handlers, but restore the old round button at the vertical centre. */
+.sdl-carousel .carousel-control-prev,
+.sdl-carousel .carousel-control-next {
+  top: 50%;
+  bottom: auto;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.42;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  z-index: 5;
+}
+
+.sdl-carousel .carousel-control-prev { left: 14px; }
+
+.sdl-carousel .carousel-control-next { right: 14px; }
+
+.sdl-carousel .carousel-control-prev:hover,
+.sdl-carousel .carousel-control-next:hover {
+  opacity: 0.7;
+  background: rgba(0, 0, 0, 0.85);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.sdl-carousel .carousel-control-prev:active,
+.sdl-carousel .carousel-control-next:active {
+  opacity: 0.55;
+}
+
+.sdl-carousel .carousel-control-prev-icon,
+.sdl-carousel .carousel-control-next-icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* The corner annotation and its button share one geometry; the loading label
+   and the refetch button sit in the same place above the indicator strip. */
+.sdl-carousel .sdl-carousel-noshots,
+.sdl-carousel .sdl-carousel-noshots-action {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 16;
+  opacity: 0.9;
+  line-height: 1.2;
+}
+
+.sdl-carousel .sdl-carousel-noshots {
+  pointer-events: none;
+  font-size: 1.2rem;
+}
+
+/* The empty-gallery label doubles as a button: a click re-fetches the album.
+   The button owns the corner; the badge inside it is the label. */
+.sdl-carousel .sdl-carousel-noshots-action {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.sdl-carousel .sdl-carousel-noshots-action .sdl-carousel-noshots {
+  position: static;
+  pointer-events: auto;
+}
+
+.sdl-carousel .sdl-carousel-noshots-action:hover .badge {
+  filter: brightness(1.15);
+}
+
+.sdl-carousel .sdl-carousel-noshots-action:focus-visible {
+  outline: 2px solid var(--sdl-muted);
+  outline-offset: 2px;
+}
+
+/* The same corner while the shots URL is being fetched: a spinner and the
+   sentence, in the no-shots badge's shape. Both labels share the base size. */
+.sdl-carousel .sdl-carousel-shots-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sdl-carousel .sdl-carousel-shots-loading .spinner-border {
+  width: 0.9em;
+  height: 0.9em;
+  border-width: 0.15em;
+}
+
+.sdl-carousel .sdl-carousel-hero-empty.sdl-carousel-shots-loading {
+  gap: 8px;
+  font-size: 14px;
+}
+
+.sdl-carousel-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
+.sdl-carousel-trailer {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: #000;
+  cursor: pointer;
+}
+
+.sdl-carousel-trailer .sdl-carousel-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.55;
+}
+
+/* The idle overlay, as Stash's player draws it: one large borderless play
+   glyph on the poster, no label; a failure is the only thing that writes. */
+.sdl-carousel-trailer-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #fff;
+  font-size: 1.2rem;
+  pointer-events: none;
+}
+
+.sdl-carousel-trailer-play .fa-icon {
+  font-size: 8rem;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.65));
+}
+
+.sdl-carousel-trailer-note {
+  max-width: 80%;
+  text-align: center;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+/* The download wait: the shared loading panel, kept inside the stage. */
+.sdl-carousel-trailer-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #fff;
+  pointer-events: none;
+}
+
+.sdl-carousel-trailer-loading .LoadingIndicator {
+  padding-top: 0;
+  width: auto;
+}
+
+.sdl-carousel-trailer-loading .LoadingIndicator .spinner-border {
+  width: 5rem;
+  height: 5rem;
+}
+
+.sdl-carousel-trailer-loading .LoadingIndicator-message {
+  font-size: 1.2rem;
+  margin-top: 0.75rem;
+}
+
+.sdl-carousel-trailer-bar {
+  width: min(320px, 60%);
+  height: 6px;
+  margin-top: 2px;
+}
+
+.sdl-carousel-hero-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  aspect-ratio: 800 / 538;
+  max-height: min(560px, calc(100vh - 12rem));
+  max-height: min(560px, calc(100dvh - 12rem));
+  background: #111;
+}
+
+.sdl-dialog-section {
+  padding: 16px 20px;
+}
+
+.sdl-dialog-section:empty { display: none; }
+
+.sdl-dialog-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.sdl-dialog-acts .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  /* The native footer spaces its children with margins; the row has its own gap. */
+  margin: 0;
+}
+
+.sdl-dialog-acts .sdl-refresh-btn { margin-right: auto; }
+
+/* The local-scene menu in the action row: Stash's `scene-select-*` rows need
+   room for the screenshot and the title, and Bootstrap's item defaults would
+   keep everything on one line. */
+.sdl-open-stash .dropdown-menu { min-width: 340px; }
+
+.sdl-open-stash .dropdown-item { white-space: normal; }
+
+.sdl-action-icon { display: inline-flex; align-items: center; }
+
+/* The native icon carries its own right margin; the row's gap spaces it. */
+.sdl-action-icon svg { width: 14px; height: 14px; margin: 0; }
+
+@media (max-width: 480px) {
+.sdl-carousel .carousel-inner { aspect-ratio: auto; height: 280px; max-height: calc(100dvh - 12rem); }
+
+.sdl-dialog-acts { display: grid; grid-template-columns: 1fr 1fr; }
+
+.sdl-dialog-acts .btn { justify-content: center; }
+
+/* The wide row pushes the rest away from the refresh; in the grid every cell
+   is equal, and that auto margin would keep this one at content width. */
+.sdl-dialog-acts .sdl-refresh-btn { margin-right: 0; }
+
+.sdl-scene-dialog .modal-dialog { margin: 0; max-width: 100%; }
+}
+
+/* The ignore action in the scene dialog and the performer panel: one look. */
+.sdl-ban-btn .sdl-dp-banico { display: inline-flex; }
+
+.sdl-ban-btn .sdl-dp-banico svg { width: 13px; height: 13px; }
+
+.sdl-dialog-section { display: flex; flex-direction: column; gap: 4px; }
+
+.sdl-dialog-section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+/* Stash's lightbox sits at 1040, under a Bootstrap dialog (1055 plus its
+   backdrop). The scene dialog opens it for its screenshots, so while that
+   dialog is open the native lightbox comes to the front. Scoped to the
+   plugin's own dialog (`sdl-dialog-metrics` rides on the body while it is
+   open), so a Stash page's own modal and lightbox keep their order. */
+body.sdl-dialog-metrics .Lightbox { z-index: 1075; }
+
+/* The dialog's details column and the entity pages' detail blocks. */
+
+/* Every metadata field on one line, each with the same width: the scene
+   usually has six, and production date makes seven. Stash's own .detail-group
+   is inline-flow, so the override needs both classes. */
+.detail-group.sdl-detail-group {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0.75rem 1rem;
+  padding: 0;
+}
+
+.sdl-detail-group .detail-item {
+  min-width: 0;
+  padding: 0;
+}
+
+/* Keep the labels on one line so every value starts at the same height. */
+.sdl-detail-group .detail-item-title { white-space: nowrap; }
+
+.sdl-detail-group .detail-item-value { overflow-wrap: anywhere; }
+
+/* The entity page's portrait while it is still downloading. Stash floats the
+   picture beside the header text, so an <img> with no height yet leaves that
+   text at the left edge and shifts it — and everything below — once the
+   picture lands. The box the picture will fill is held open (a square: the
+   shape the sources' portraits are), with a spinner in it. */
+.sdl-dp-page .detail-header-image {
+  position: relative;
+}
+
+.detail-header-image img.sdl-detail-image.is-pending {
+  border-radius: 0.5rem;
+}
+
+/* A performer's portrait is square at the sources this plugin reads; reserve
+   exactly that. A studio's logo is wide and shallow, where a square would
+   over-reserve and jump the other way, so it only gets a short box. */
+.detail-header-image img.sdl-detail-image.is-pending.performer {
+  aspect-ratio: 1 / 1;
+}
+
+.detail-header-image img.sdl-detail-image.is-pending.logo {
+  min-height: 4rem;
+}
+
+.sdl-detail-image-spinner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+.detail-group.sdl-detail-group {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+.detail-group.sdl-detail-group {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The dialog's detail blocks stack with one gap; a row itself carries no
+   spacing, so the last one needs no special case. */
+.sdl-detail-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sdl-detail-row {
+  line-height: 1.5;
+}
+
+.sdl-detail-rows .detail-item-title {
+  display: block;
+  margin-bottom: 4px;
+}
+
+/* Stash's grey label colour is dropped inside the dialog; the labels take the
+   body colour and the larger size. */
+.sdl-scene-dialog .detail-item-title {
+  color: inherit;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+/* A source-only tag keeps the native chip and gains a small cloud. Stash's
+   global `.fa-icon { margin: 0 .4rem }` would add the same blank space at the
+   chip's start, so the icon drops its margin and the gap keeps only the
+   space between icon and text. The mark is white, as the fork has always
+   drawn it: it sits on Stash's dark badge. */
+.sdl-tag-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sdl-tag-source-icon {
+  width: 1rem;
+  height: 1rem;
+  color: white;
+  margin: 0;
+}
+
+.sdl-synopsis-text {
+  font-size: 0.9rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+/* Scene links, grouped by the box's site category. */
+.sdl-link-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sdl-link-group-title {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.sdl-link-chips {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.sdl-link-chips .tag-item { margin: 3px; }
+
+.sdl-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sdl-link-icon {
+  width: 1rem;
+  height: 1rem;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.sdl-pill-row {
+  /* Native tag chips carry their own 5px margins. */
+  display: flex;
+  flex-wrap: wrap;
+}
+
+/* A scene's performers, as a horizontal row of Stash's native cards. */
+.sdl-performer-row-wrap {
+  position: relative;
+  /* It is a flex item in the native detail row; without min-width: 0 it grows
+     to the row's max-content width and overflows the dialog instead of
+     scrolling. */
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The dialog's media block: a labelled studio column beside the performers.
+   On a narrow dialog the performer column wraps under the studio. */
+.sdl-media-block {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.sdl-media-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sdl-media-studio {
+  flex: 0 0 13rem;
+}
+
+.sdl-media-studio .sdl-studio-card {
+  width: 13rem;
+  margin: 0;
+  /* Same bare surface as the performer tiles beside it. */
+  background-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.sdl-media-studio .studio-card-image {
+  width: 100%;
+}
+
+/* The name sits centred under the logo, like a tile caption. The card is the
+   whole column here, so the section needs no side padding. */
+.sdl-media-studio .sdl-studio-card .card-section {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.sdl-media-studio .sdl-studio-card .card-section-title {
+  justify-content: center;
+  text-align: center;
+}
+
+.sdl-media-performers {
+  flex: 1 1 16rem;
+}
+
+.sdl-media-performers .sdl-performer-row-wrap {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.sdl-studio-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 150px;
+  color: #fff;
+  font-size: 3.25rem;
+}
+
+.sdl-performer-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.sdl-performer-row::-webkit-scrollbar {
+  display: none;
+}
+
+.sdl-performer-row .sdl-performer-tile {
+  position: relative;
+  flex: 0 0 9rem;
+  scroll-snap-align: start;
+  cursor: pointer;
+}
+
+/* The native card's flag is 3rem wide for a 20rem card; the tile is 9rem. */
+.sdl-performer-row .sdl-performer-tile .fi {
+  bottom: 0.5rem;
+  right: 0.5rem;
+  width: 2rem;
+  height: 1.35rem;
+}
+
+/* Card text is centred and the section hugs the tile's edges. Scoped to the
+   dialog's row so Stash's own performer cards are untouched. */
+.sdl-performer-row .sdl-performer-tile .card-section {
+  padding: 0.2rem 0 0;
+  text-align: center;
+}
+
+.sdl-performer-row .sdl-performer-tile .card-section-title {
+  justify-content: center;
+}
+
+/* The performer tile's title is a cloud, a gender icon and the name. The icons
+   carry no margin of their own; the row's gap spaces all three evenly. */
+.sdl-performer-row .sdl-performer-tile .card-section-title.flex-aligned {
+  column-gap: 0.1rem;
+}
+
+.sdl-performer-row .sdl-performer-tile .card-section-title .fa-icon {
+  margin: 0;
+}
+
+.sdl-performer-row .sdl-performer-tile .card-section-title,
+.sdl-performer-row .sdl-performer-tile .performer-name {
+  font-size: 1.1rem;
+}
+
+/* On the dialog's own surface the card panel (background, radius, ring) would
+   draw a box around every tile; the row shows the cards bare. */
+.sdl-performer-row .sdl-performer-tile .performer-card {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* The native image has an 11.25rem min-width; the tile is narrower. */
+.sdl-performer-row .sdl-performer-tile .performer-card-image {
+  min-width: 0;
+}
+
+.sdl-performer-row .sdl-performer-tile .performer-card__age {
+  font-size: 0.8rem;
+}
+
+/* The native carousel control in this dialog: a dark round button with
+   Bootstrap's chevron. The scene and performer arrows share it. */
+.sdl-chevron {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  background: 50% / 100% 100% no-repeat;
+}
+
+.sdl-chevron-prev {
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='%23fff' width='8' height='8' viewBox='0 0 8 8'%3e%3cpath d='M5.25 0l-4 4 4 4 1.5-1.5L4.25 4l2.5-2.5L5.25 0z'/%3e%3c/svg%3e");
+}
+
+.sdl-chevron-next {
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='%23fff' width='8' height='8' viewBox='0 0 8 8'%3e%3cpath d='M2.75 0l-1.5 1.5L3.75 4l-2.5 2.5L2.75 8l4-4-4-4z'/%3e%3c/svg%3e");
+}
+
+.sdl-performer-row-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  opacity: 0.42;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.sdl-performer-row-nav:hover:not(:disabled) {
+  opacity: 0.7;
+  background: rgba(0, 0, 0, 0.85);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.sdl-performer-row-nav:disabled { opacity: 0.2; cursor: default; }
+
+.sdl-performer-row-nav .sdl-chevron { width: 14px; height: 14px; }
+
+.sdl-performer-row-prev { left: 2px; }
+
+.sdl-performer-row-next { right: 2px; }
+
+/* The action row under the entity pages' details: Stash's own `details-edit`
+   row, spaced off the last field. */
+.sdl-detail-actions {
+  margin-top: 0.75rem;
+}
+
+/* The plain anchor the plugin adds to Stash's action row (`details-edit`): a
+   button in the row's own style, with the section's satellite glyph before the
+   word. `iconSvg` builds an unsized <svg>, so the class gives it size and
+   fill; the gap keeps it off the label. */
+.sdl-open-discover .sdl-discover-icon {
+  width: 0.85em;
+  height: 0.85em;
+  fill: currentColor;
+  margin-right: 0.35rem;
+  vertical-align: -0.08em;
+}
+
+/* The search panel: the bar, the advanced filters and the release table. */
+
+.sdl-search-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.sdl-search-bar .clearable-input-group {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+  position: relative;
+}
+
+.sdl-search-bar .btn { align-self: stretch; height: auto; }
+
+.sdl-search-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid rgba(138, 155, 168, 0.25);
+  border-radius: 4px;
+}
+
+.sdl-adv-line {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.sdl-adv-line-title {
+  font-weight: 600;
+  color: inherit;
+}
+
+.sdl-adv-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* The providers line's switches: a label and the current choice. */
+.sdl-adv-provider {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sdl-adv-provider .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sdl-adv-menu .dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.sdl-adv-select .btn { white-space: nowrap; }
+
+.sdl-adv-select .dropdown-menu,
+.sdl-adv-menu {
+  padding: 0;
+  min-width: 14rem;
+  max-width: min(22rem, 90vw);
+}
+
+.sdl-adv-menu-search {
+  padding: 0.5rem;
+  border-bottom: 1px solid rgba(138, 155, 168, 0.25);
+}
+
+.sdl-adv-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: 0.25rem;
+}
+
+.sdl-adv-select .dropdown-menu .sdl-adv-option,
+.sdl-adv-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sdl-adv-select .dropdown-menu .sdl-adv-option:hover {
+  background: rgba(138, 155, 168, 0.15);
+}
+
+.sdl-adv-option > span,
+.sdl-adv-option .form-check-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sdl-adv-option .form-check-input {
+  position: static;
+  inset: auto;
+  margin: 0;
+  float: none;
+  flex: 0 0 auto;
+}
+
+.sdl-adv-empty {
+  padding: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.sdl-adv-hint { font-size: 0.8rem; }
+
+.sdl-sort-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: inherit;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.sdl-search-kind { display: flex; }
+
+.sdl-search-kind .btn { white-space: nowrap; }
+
+/* The label and the query are two columns: the label keeps a fixed width so
+   every query starts at the same x, and the menu stops growing at 24rem —
+   a long title truncates instead of stretching the dropdown. */
+.sdl-search-kind-menu { max-width: 24rem; }
+
+.sdl-search-kind-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sdl-search-kind-label {
+  flex: 0 0 5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sdl-search-kind-q {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A kind this scene has no field for cannot be picked, but its pin still can:
+   the default belongs to the source, not to this one scene. */
+.sdl-search-kind-unavailable { opacity: 0.5; cursor: default; }
+
+/* Native's sort picker: the pin appears on the hovered row (always on touch)
+   and tilts until its kind is the default. */
+.sdl-search-kind-item .sdl-search-kind-pin {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.8rem;
+  margin-left: 0.4rem;
+  padding: 0;
+  visibility: hidden;
+}
+
+.sdl-search-kind-item:hover .sdl-search-kind-pin,
+.sdl-search-kind-item:focus-within .sdl-search-kind-pin {
+  visibility: visible;
+}
+
+.sdl-search-kind-pin .tilted { transform: rotate(45deg); }
+
+@media (pointer: coarse) {
+.sdl-search-kind-item .sdl-search-kind-pin { visibility: visible; }
+}
+
+.sdl-search-header {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin: 1rem 0.5rem;
+}
+
+.sdl-search-truncated {
+  font-size: 0.8rem;
+  margin: -0.25rem 0 0.5rem;
+  line-height: 1.4;
+}
+
+/* Once a search exists, its section keeps a minimum height so the dialog
+   does not collapse while the results are on their way. Before the first
+   search the section stays empty and takes no space. */
+.sdl-dialog-section[data-sdl-search]:has(.sdl-search-bar) { min-height: 24rem; }
+
+/* Jackett switched off in the settings: the panel says so where the bar was. */
+.sdl-search-off {
+  font-size: 0.85rem;
+  padding: 1rem 0;
+}
+
+.sdl-search-list {
+  overflow-x: auto;
+  container-type: inline-size;
+}
+
+/* Keep the columns at their natural widths and let the wrapper scroll
+   sideways on a phone instead of squeezing the title to one word per line. */
+.sdl-search-table {
+  width: 100%;
+  margin-bottom: 0;
+  min-width: 640px;
+}
+
+.sdl-search-table th,
+.sdl-search-table td {
+  /* Stash's theme sets .25rem .75rem on every table cell; the results table
+     is tighter so the nowrap columns leave the title more room. */
+  padding: 0.25rem 0.6rem;
+}
+
+.sdl-search-table td { vertical-align: middle; }
+
+/* Scene releases are often one dot-joined token ("The.Killing.1956…"); without
+   a break opportunity the cell's min-content is the whole name and the column
+   overflows. `anywhere` lets it wrap and also shrinks the min-content width,
+   so the max-width above holds. */
+.sdl-search-item-title { overflow-wrap: anywhere; }
+
+.sdl-search-table th { white-space: nowrap; }
+
+/* The badge has its own column; the header cell stays empty too. */
+.sdl-search-badge-cell {
+  text-align: center;
+}
+
+.sdl-search-table th.sdl-search-col-title,
+.sdl-search-table td.sdl-search-item-title {
+  /* A cap (not a floor): the title can no longer claim more than half the
+     visible width, and the remaining columns keep their share. `max-width:
+     50%` is the fallback for browsers without container query units. */
+  max-width: 50%;
+  max-width: 50cqw;
+}
+
+.sdl-search-item-indexer,
+.sdl-search-item-size,
+.sdl-search-item-seeders,
+.sdl-search-item-leechers {
+  white-space: nowrap;
+}
+
+.sdl-search-item-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.sdl-search-item-actions > * + * { margin-left: 0.25rem; }
+
+.sdl-search-badge {
+  width: 3.8em;
+  padding: 0.25em;
+  text-align: center;
+}
+
+/* Known factors get their colour inline on a continuous ramp; the unknown
+   state stays grey and outside it. */
+.sdl-search-badge.sdl-search-badge-unknown { background-color: var(--secondary); }
+
+.sdl-search-pager {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.75rem;
+}
+
+/* The Discover page: its shell, the tab rows, the overview modules and the states. */
+
+.sdl-dp-bico { display: inline-flex; align-items: center; }
+
+.sdl-dp-bico svg { width: 13px; height: 13px; }
+
+.sdl-dp-page,
+.sdl-dp-page *,
+.sdl-dp-page *::before,
+.sdl-dp-page *::after {
+  box-sizing: border-box;
+}
+
+/* Stash renders a plugin page inside its own `<main class="main
+ * container-fluid">`, whose 15px side padding insets everything below it — a
+ * filter column could never reach the viewport edge from in there. The host's
+ * padding is removed once, for this page only, so the page can own its
+ * gutters: the head and the content pad themselves, and a view with a filter
+ * column hands its left edge to the column. Every view then starts from the
+ * same place. */
+.main.container-fluid:has(> .sdl-dp-page) {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.sdl-dp-page {
+  max-width: none;
+  margin: 0;
+  /* No side gutters: the filter column has to reach the page's edge, the way
+   * a native list page's does. The head and the content carry the gutter
+   * themselves (below), so everything that is not the column stays inset. */
+  padding: 0 0 4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  min-height: 60vh;
+}
+
+/* Stash's theme gives a hovered tab `border-bottom: 2px solid white` and no
+   border at rest, so the row is two pixels taller while the pointer is on it
+   and everything below moves. Reserving the border's space at rest leaves the
+   colour as the only change on hover.
+   Two classes, deliberately: Stash's `:hover` rule has three and must win the
+   cascade, or the reserved transparent border would swallow the hover colour
+   instead of the other way round. */
+.sdl-dp-page .nav-link {
+  border-bottom: 2px solid transparent;
+}
+
+/* The entity pages' own tab row needs the gap the scenes modes already have
+   (`.sdl-dp-modes` carries 14px). The list toolbar below it has Stash's -7px
+   top margin, which otherwise sits on the row's 2px hover underline and hides
+   it. */
+.sdl-dp-page .sdl-entity-tabs {
+  margin-bottom: 14px;
+}
+
+/* The page's own tab row: icon + label (option A of the nav mock). */
+.sdl-dp-tabs .nav-link { display: flex; align-items: center; gap: 6px; }
+
+/* The tab row sits beside the page title, not under it; the native row's
+   auto margins would otherwise stretch inside the flex head. */
+.sdl-dp-head .sdl-dp-tabs { margin: 0; flex: 0 0 auto; }
+
+.sdl-dp-tabs .nav-link .fa-icon { margin: 0; font-size: 0.9em; }
+
+/* The scenes page's mode tabs sit above its toolbar, centred. */
+.sdl-dp-modes { margin: 0 0 14px; justify-content: center; }
+
+.sdl-dp-head {
+  padding-left: 2rem;
+  padding-right: 2rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap; /* §7.2: wrap on narrow screens */
+  padding-top: 0.5rem;
+}
+
+/* The list controls sit at the far right of the head row. */
+.sdl-dp-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-left: auto;
+}
+
+.sdl-dp-title {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin: 0;
+}
+
+.sdl-dp-title svg {
+  width: 1.15em;
+  height: 1.15em;
+  /* The heading's own colour: a hard accent ties the glyph to one palette,
+     and a theme that repaints native components does not repaint this. */
+  color: inherit;
+}
+
+.sdl-dp-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  /* Module separation — user 2026-10-25: the overview's modules need a clear gap */
+  margin-bottom: 2.1rem;
+}
+
+.sdl-dp-sec:last-child { margin-bottom: 0; }
+
+/* The module header is Stash's `.recommendation-row-head` (front page): the
+   bar, its spacing, the 1.25rem heading and the link are all that class's
+   rules. The link carries a real address now, so hover and the pointer are the
+   browser's and Stash's (`a`, `.recommendation-row-head a`); the focus ring is
+   our own, because this row is the page's only keyboard entry to the list. */
+.sdl-dp-sec-more:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.sdl-nav-item { position: relative; }
+
+@media (max-width: 720px) {
+/* The source picker keeps the title's row; the tabs take a row of their
+     own instead of wrapping the picker below them. */
+  .sdl-dp-head-tools { order: 1; }
+
+.sdl-dp-head .sdl-dp-tabs { order: 2; flex: 0 0 100%; }
+}
+
+@media (max-width: 480px) {
+.sdl-dp-head { gap: 6px; }
+}
+
+/* The page's content keeps the gutter; a filtered view hands its left edge to
+ * the column, which takes it and the content takes it back inside the pane. */
+.sdl-dp-content {
+  padding-left: 2rem;
+  padding-right: 2rem;
+}
+
+/* The cloud beside an entity that exists only on the source. It inherits the
+   row's text colour and dims, the way the card titles' cloud does, so a theme
+   that repaints text moves it too. */
+.sdl-cloud {
+  font-size: 0.75em;
+  /* Only the gap between the marker and the name is ours; the host's own
+   * `.fa-icon` margins are left exactly as they are. */
+  margin: 0 0.35rem 0 0;
+  opacity: 0.75;
+}
+
+/* A row without a cloud keeps its slot, so the names line up down the list. */
+.sdl-cloud-empty {
+  visibility: hidden;
+}
+
+/* The only page the plugin has when its Python backend did not start. */
+.sdl-backend-missing {
+  margin: 2rem auto;
+  max-width: 720px;
+  padding: 0 1rem;
+}
+
+.sdl-backend-missing-path {
+  margin-top: 0.5rem;
+}
+
+.sdl-backend-missing-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+/* The kind, as an icon: the scenes tab's play mark or the performers' person. */
+.sdl-overview-kind {
+  color: var(--sdl-sx-text);
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.sdl-overview-remove { align-items: center; display: inline-flex; }
+
+.sdl-overview-add { margin-right: auto; }
+
+/* The add menu's entries: the mark, then the name, on one line. */
+.sdl-overview-add-item {
+  align-items: center;
+  display: inline-flex;
+  gap: 8px;
+}
+
+/* The overview with every module deleted: one sentence, no headings. */
+.sdl-dp-secs-empty {
+  padding: 24px 15px;
+  text-align: center;
+}
+
+/* An empty-state note under a list, or on an entity page: centred, with no
+   surface of its own — the shape a native detail page gives an empty
+   section. */
+.sdl-empty-note {
+  padding: 48px 16px;
+  text-align: center;
+}
+
+.sdl-empty-note h4 { margin-bottom: 0.5rem; }
+
+.sdl-empty-note p { margin: 0 auto 1rem; max-width: 560px; }
+
+/* The settings page: sources, the scraper chain, sync, imports and statistics. */
+
+/* The settings page, on Stash's Settings layout (Settings/styles.scss):
+   `setting-section` > `Card` > `setting` rows. */
+.sdl-dp-settings {
+  max-width: 780px;
+  margin-inline: auto;
+  width: 100%;
+}
+
+/* Stash's global `select` rule draws the caret 2px from the right edge and
+   leaves Bootstrap's padding in place, so a long option runs into it. The
+   plugin's settings selects give the glyph room; the select grows with the
+   added padding because its width is content-sized. */
+.sdl-dp-settings select.input-control {
+  padding-right: 1.75rem;
+}
+
+/* The cache card's tab row: the card has no padding of its own, so the nav
+   carries the inset and the rows below it keep theirs. Stash's own rule is
+   `.nav-tabs { margin: auto }`, which leaves the row wherever its parent
+   puts it (centred on the page-level rows); this one is pinned to the card's
+   left edge and spans it, so the bottom border runs the full width. */
+.sdl-cache-tabs {
+  padding: 10px 15px 0;
+  margin: 0;
+  width: 100%;
+  justify-content: flex-start;
+}
+
+/* Bootstrap fills the selected tab with the body colour. Stash's own rows sit
+   on that same colour, so the fill is invisible there; this card is lighter and
+   the fill would read as a dark patch. The underline marks the tab instead. */
+.sdl-cache-tabs.nav-tabs .nav-link.active { background-color: transparent; }
+
+/* Stash's global `.tab-content` keeps a 2rem bottom gap for its own pages; in
+   this card it leaves an empty strip under the last row. */
+.sdl-cache-tabs ~ .tab-content { padding-bottom: 0; }
+
+.sdl-dp-settings .setting-section .sub-heading {
+  /* A few rows carry a second sentence on its own line (the request-limit
+     example); ordinary descriptions are unaffected. Stash's own size and
+     spacing for the heading still apply. */
+  white-space: pre-line;
+}
+
+/* The source list: Stash's setting row shape, one row per stash-box. The
+   switch is the row's native control; the grip is the only drag handle. */
+/* The source heading is a setting row with the add button where a control
+   goes: heading left, button right, both starting at the row's top. */
+.setting-section .setting.sdl-setting-block { align-items: flex-start; }
+
+.setting-section .setting.sdl-setting-block > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+
+.setting-section .setting.sdl-setting-block > div:last-child {
+  min-width: 0;
+  text-align: right;
+}
+
+.setting-section .setting.sdl-setting-block h3 { margin-bottom: 0.25rem; }
+
+.setting-section .setting.sdl-setting-block .sub-heading { line-height: 1.5; }
+
+.sdl-source-actions {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.sdl-source-refresh svg { margin-right: 4px; }
+
+.sdl-source-list { width: 100%; }
+
+.sdl-source-empty {
+  padding: 10px 15px 16px;
+}
+
+.sdl-source-row {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  padding: 10px 15px;
+  width: 100%;
+  /* Every row closes itself, so the list ends on a line above the add row. */
+  border-bottom: 1px solid #000;
+}
+
+.sdl-source-row.is-off { opacity: 0.55; }
+
+/* SortableJS marks the row left behind and the row being carried. The class
+   names are the ones every sortable list passes, not a source-row detail. */
+.sdl-source-ghost { opacity: 0.3; }
+
+.sdl-source-chosen {
+  background-color: rgba(138, 155, 168, 0.12);
+  border-radius: 4px;
+}
+
+.sdl-source-grip {
+  color: var(--sdl-sx-text);
+  cursor: grab;
+  flex: 0 0 auto;
+  padding: 4px 2px;
+  touch-action: none;
+  user-select: none;
+}
+
+.sdl-source-grip:active { cursor: grabbing; }
+
+.sdl-source-who {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sdl-source-line {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* The probe verdict: green connected, red unsupported, amber probe failure,
+   grey not probed yet. The tip carries the version or the error. */
+.sdl-source-dot {
+  background: var(--sdl-muted);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  display: inline-block;
+  flex: 0 0 auto;
+  height: 0.5rem;
+  padding: 0;
+  width: 0.5rem;
+}
+
+.sdl-source-dot:hover { box-shadow: 0 0 0 3px var(--sdl-sx-line); }
+
+.sdl-source-dot:focus-visible {
+  outline: 2px solid var(--sdl-muted);
+  outline-offset: 2px;
+}
+
+.sdl-source-dot:disabled { cursor: wait; }
+
+@keyframes sdl-pulse {
+  50% { opacity: 0.25; transform: scale(0.75); }
+}
+
+.sdl-source-dot[data-busy="1"] {
+  animation: sdl-pulse 0.9s ease-in-out infinite;
+}
+
+/* The source tooltip is a small status card: one label per line. */
+.sdl-source-tip,
+.sdl-source-tip .tooltip-inner { white-space: pre-line; }
+
+.sdl-source-name { font-weight: 600; }
+
+/* The marker is Stash's own Badge (Bootstrap 4): "Default" is the source the
+   order puts first, "This tab" the session's pick. Only the vertical rhythm
+   is ours — the badge sits on the name's line. */
+.sdl-source-badge { white-space: nowrap; }
+
+.sdl-source-endpoint {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Subscribed entities on a source row: one glyph and one number per kind,
+   centred on the row's line with the name beside them. */
+.sdl-source-counts {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 12px;
+}
+
+.sdl-source-count {
+  align-items: center;
+  display: inline-flex;
+  gap: 4px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sdl-source-count svg { height: 12px; width: 12px; }
+
+/* The pair reads "subscribed / ignored": the second number sits a step back in
+   colour, so the row says what is counted and what is excluded without the
+   number itself being dressed up as deleted text. */
+.sdl-source-count-sub,
+.sdl-source-count-ignored { color: inherit; text-decoration: none; }
+
+.sdl-source-count-sep { opacity: 0.55; }
+
+.sdl-source-count-ignored { opacity: 0.75; }
+
+a.sdl-source-count-sub:hover,
+a.sdl-source-count-ignored:hover { opacity: 1; }
+
+@media (max-width: 720px) {
+.sdl-source-row { padding: 10px 12px; }
+}
+
+@media (max-width: 480px) {
+/* The row is already three columns wide on a phone; the counts give way. */
+.sdl-source-counts { display: none; }
+}
+
+/* The scraper chain: the connection test owns a table-like answer under it.
+   One row per rule; the five right-hand columns are shared by the header and
+   the two media lines, so their badges line up down the list. The name and
+   the grip sit on the row's centre line, against the two media lines. */
+/* The connection-test row is the chain's accordion header: clicking anywhere
+   on it folds the table, and the test control keeps its own hit area. */
+.sdl-scraper-fold-row { cursor: pointer; user-select: none; }
+
+.sdl-scraper-fold-controls {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+}
+
+.sdl-scraper-caret {
+  color: var(--sdl-sx-text);
+  line-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.sdl-scraper-caret:hover { color: inherit; }
+
+.sdl-scraper-row { align-items: center; }
+
+.sdl-scraper-block {
+  --sdl-scraper-kind-w: 44px;
+  --sdl-scraper-policy-w: 88px;
+  --sdl-scraper-status-w: 84px;
+  --sdl-scraper-age-w: 76px;
+  --sdl-scraper-gap: 8px;
+}
+
+.sdl-scraper-head {
+  align-items: center;
+  display: flex;
+  font-size: 11px;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 8px 15px 4px;
+}
+
+/* The source rows start their name after the grip; the header follows. */
+.sdl-scraper-head-rule { padding-left: 24px; }
+
+.sdl-scraper-head-grid,
+.sdl-scraper-media {
+  align-items: center;
+  column-gap: var(--sdl-scraper-gap);
+  display: grid;
+  grid-template-columns:
+    var(--sdl-scraper-kind-w) var(--sdl-scraper-policy-w)
+    var(--sdl-scraper-status-w) var(--sdl-scraper-status-w)
+    var(--sdl-scraper-age-w);
+  justify-items: center;
+}
+
+.sdl-scraper-head-grid > span { text-align: center; }
+
+.sdl-scraper-head-right {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+}
+
+/* The row's switch sits after the media grid; the header reserves the same
+   width so the columns keep lining up. */
+.sdl-scraper-toggle,
+.sdl-scraper-head-toggle {
+  flex: 0 0 auto;
+  width: 36px;
+}
+
+.sdl-scraper-toggle {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+}
+
+.sdl-scraper-media { flex: 0 0 auto; }
+
+/* The check badge is also its own test button. */
+.sdl-scraper-check {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0;
+}
+
+.sdl-scraper-check:hover .badge { filter: brightness(1.15); }
+
+.sdl-scraper-check:focus-visible {
+  outline: 2px solid var(--sdl-muted);
+  outline-offset: 2px;
+}
+
+.sdl-scraper-check:disabled { cursor: wait; opacity: 0.7; }
+
+/* The line is a wrapper only: its cells join the media grid as one row. */
+.sdl-scraper-line { display: contents; }
+
+.sdl-scraper-cell {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+}
+
+.sdl-scraper-kind {
+  font-size: 12px;
+}
+
+/* The route the chain actually takes: a word, not a badge, so the three
+   answers share one weight and colour. */
+.sdl-scraper-policy { font-size: 12px; }
+
+/* When the backend's answer was taken: the value is kept, not re-probed. */
+.sdl-scraper-age {
+  font-size: 11px;
+}
+
+@media (max-width: 640px) {
+.sdl-source-row.sdl-scraper-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+/* There is no drag on a phone, and the handle would take a line of its own. */
+  .sdl-scraper-row .sdl-source-grip { display: none; }
+
+/* The column header needs the width it does not have; the lines go back to
+     a wrapped row, with the status words still in the same order. */
+  .sdl-scraper-head { display: none; }
+
+.sdl-scraper-media {
+    align-items: flex-start;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+  }
+
+.sdl-scraper-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+.sdl-scraper-cell { justify-content: flex-start; }
+
+.sdl-scraper-kind { text-align: left; }
+
+.sdl-scraper-toggle { align-self: flex-start; width: auto; }
+}
+
+/* The sync status line: a value, not a control. */
+.sdl-dp-syncstate { font-size: 12px; }
+
+/* State and switch are one line even when the row's description is long: the
+   description wraps, the control does not. */
+.sdl-sync-controls {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.sdl-dp-setting-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Bootstrap's .form-control is width: 100%; in this inline row that resolves
+   to the row's own width and pushes the switch and arrows onto their own
+   lines. The select sizes to its content here, as a native setting select. */
+.sdl-dp-setting-controls select.input-control { width: auto; }
+
+/* The reset-word field: a fixed, small width, so it and its button share the
+   row — Bootstrap's `width: 100%` would push the button onto a second line. */
+.sdl-dp-settings .sdl-db-reset-word {
+  flex: 0 0 auto;
+  width: 8rem;
+}
+
+.sdl-path-picker .sdl-path-input {
+  margin-bottom: 8px;
+}
+
+.sdl-path-picker .sdl-path-roots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.sdl-path-picker .sdl-path-error {
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+/* Import options: a mirror of Stash's Identify defaults. */
+.sdl-identify-footer {
+  justify-content: flex-start;
+}
+
+.sdl-identify-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.sdl-identify-sources .sdl-identify-label {
+  flex: 0 0 auto;
+  font-weight: 600;
+  font-size: 13px;
+  margin-right: 4px;
+}
+
+.sdl-identify-value {
+  font-size: 13px;
+}
+
+.sdl-identify-inherit,
+.sdl-identify-unset {
+  opacity: 0.7;
+}
+
+.sdl-identify-table {
+  table-layout: fixed;
+}
+
+/* The scan/generate tables have two columns: the option and its answer. */
+.sdl-identify-table.sdl-media-options-table th:first-child {
+  width: 50%;
+}
+
+.sdl-identify-table th:first-child {
+  width: 34%;
+}
+
+.sdl-identify-table td {
+  vertical-align: middle;
+}
+
+.sdl-identify-table td,
+.sdl-identify-table th {
+  overflow-wrap: anywhere;
+}
+
+.sdl-identify-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+/* The same field inside the confirmation dialog, where there is room. */
+.sdl-confirm-modal .sdl-db-reset-word {
+  width: 12rem;
+}
+
+/* A control's current state, worded: the label sits before its switch. */
+.sdl-dp-setting-state {
+  font-size: 12px;
+}
+
+/* One control beside another in a settings row: the state word and its
+   button. */
+.sdl-dp-setting-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+/* The defaults rows: three fixed columns, so the controls line up between the
+   scene row and the performer row. */
+.sdl-dp-setting-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 160px);
+  gap: 0;
+}
+
+.sdl-dp-setting-grid .sdl-dp-setting-pair {
+  padding: 0 10px;
+}
+
+@media (max-width: 760px) {
+.sdl-dp-setting-grid {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: 100%;
+  }
+
+.sdl-dp-setting-grid .sdl-dp-setting-pair {
+    padding: 0;
+    width: 100%;
+  }
+}
+
+/* A generic dialog form: label-left fields, section headers with an action,
+   and a row list for repeatable records. Shared by the plugin's settings
+   dialogs rather than owned by one of them. */
+.sdl-dialog-form { display: flex; flex-direction: column; gap: 16px; }
+
+.sdl-dialog-hint { margin: 0; font-size: 12.5px; }
+
+.sdl-dialog-field {
+  display: grid; grid-template-columns: 128px 1fr; gap: 10px;
+  align-items: center;
+}
+
+.sdl-dialog-field > label { margin: 0; }
+
+.sdl-dialog-row {
+  display: grid;
+  grid-template-columns: auto minmax(140px, 1fr) auto minmax(170px, 1.15fr) auto auto auto;
+  gap: 8px; align-items: center; padding: 6px 0;
+  border-bottom: 1px solid var(--secondary);
+}
+
+.sdl-dialog-row .input-control { width: 100%; }
+
+/* Bootstrap repaints a readonly form-control with its light disabled colour;
+   Stash's dark inputs never do that, so keep the normal field background. */
+.sdl-dialog-row .input-control[readonly],
+.sdl-dp-pair-inputs .input-control[readonly] {
+  background-color: var(--secondary);
+  opacity: 1;
+}
+
+.sdl-dialog-default { min-width: 3.4em; text-align: center; }
+
+.sdl-dialog-tip .tooltip-inner { white-space: pre-line; }
+
+@media (max-width: 640px) {
+.sdl-dialog-field { grid-template-columns: 1fr; gap: 4px; }
+
+/* The root row keeps two full-width fields and puts the actions on one
+     line under them, instead of stacking every control. */
+  .sdl-dialog-row { grid-template-columns: 1fr auto auto; gap: 6px; }
+
+.sdl-dialog-row .sdl-source-grip,
+  .sdl-dialog-row > .text-muted { display: none; }
+
+.sdl-dialog-row > .input-control { grid-column: 1 / -1; }
+
+.sdl-dialog-row > button:nth-of-type(1) {
+    grid-column: 1; grid-row: 3; justify-self: start;
+  }
+
+.sdl-dialog-row > .sdl-dialog-default {
+    grid-column: 2; grid-row: 3; justify-self: center;
+  }
+
+.sdl-dialog-row > button:nth-of-type(2) {
+    grid-column: 3; grid-row: 3; justify-self: end;
+  }
+}
+
+/* The settings statistics: a native heading row, label/value grids, the bare
+   bar strip, the collapsible details and the scraper page's table look. */
+.sdl-setting-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+
+.sdl-stats-summary { align-items: center; }
+
+.sdl-segmented { flex: 0 0 auto; }
+
+/* The presets and the calendar button are one segmented control: the
+   calendar is the first button, and react-datepicker's wrapper around it is
+   not a `.btn`, so it needs the group's radius join by hand. */
+.sdl-stats-window { display: inline-flex; flex: 0 0 auto; }
+
+.sdl-stats-window .react-datepicker-wrapper { display: inline-flex; }
+
+.sdl-stats-window .btn-group > .react-datepicker-wrapper:first-child .btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.sdl-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 28px;
+  row-gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 24px;
+}
+
+.sdl-metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.sdl-metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.9rem;
+  letter-spacing: 0.02em;
+}
+
+/* The unit after a number field: plain text, not an input-group addon. It
+   must not shrink or wrap — the row's flex width is decided by the field. */
+.sdl-number-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sdl-number-unit {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.sdl-metric-value {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.sdl-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: 240px;
+  height: 44px;
+}
+
+/* The colour comes from `.progress-bar`, so a theme that repaints progress
+   bars (the built-in palette or a community theme) colours the chart too. */
+.sdl-bar {
+  flex: 1 1 0;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  opacity: 0.8;
+}
+
+.sdl-bars-labels {
+  display: flex;
+  justify-content: space-between;
+  width: 240px;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  }
+
+/* The bar tooltip is a two-line card: the bucket's time, then its count. */
+.sdl-stats-bar-tip .tooltip-inner { white-space: pre-line; }
+
+.sdl-stats-details { cursor: pointer; user-select: none; }
+
+.sdl-stats-caret {
+  color: var(--sdl-sx-text);
+  line-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.sdl-stats-caret:hover { color: inherit; }
+
+.sdl-collapsible {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 15px;
+}
+
+/* Bootstrap's own table (`.table.table-striped`): the leading column takes
+   what is left, every data column a fixed share, so rows line up across the
+   three tables. */
+.sdl-stats-table { table-layout: fixed; }
+
+.sdl-stats-table th { white-space: nowrap; }
+
+.sdl-stats-table th + th,
+.sdl-stats-table td + td {
+  width: 16%;
+  text-align: right;
+}
+
+.sdl-stats-empty {
+  padding: 15px;
+  font-size: 0.85rem;
+  }
+
+.sdl-cache-usage { width: 300px; }
+
+.sdl-cache-usage .progress { height: 8px; border-radius: 4px; }
+
+.sdl-cache-remaining {
+  margin-top: 6px;
+  font-size: 0.85rem;
+  text-align: right;
+}
+
+@media (max-width: 720px) {
+.sdl-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-left: 0;
+  }
+
+.sdl-bars,
+  .sdl-bars-labels,
+  .sdl-cache-usage { width: 100%; }
+
+.sdl-collapsible { overflow-x: auto; }
+
+.sdl-dp-settings .setting-section .setting {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+.sdl-dp-settings .setting-section .setting > div:last-child {
+    text-align: left;
+  }
+}
+
+/* The two drag dialogs share one list: Stash's settings rows — a heading and a
+   sentence on the left, the control on the right, one divider between rows and
+   no box around each. The grip is the only plugin addition, at the row's edge.
+   Each dialog adds its own classes for the hooks and for what differs. */
+.sdl-drag-list { display: flex; flex-direction: column; }
+
+.sdl-drag-row {
+  align-items: center;
+  border-bottom: 1px solid var(--sdl-sx-line);
+  display: flex;
+  gap: 12px;
+  padding: 12px 6px;
+}
+
+.sdl-drag-row:last-child { border-bottom: 0; }
+
+.sdl-drag-grip {
+  color: var(--sdl-sx-text);
+  cursor: grab;
+  display: inline-flex;
+  flex: 0 0 auto;
+  padding: 2px;
+}
+
+.sdl-drag-grip svg { height: 13px; width: 13px; }
+
+.sdl-drag-who {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sdl-drag-name {
+  font-size: 1.1rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* The ribbon row stacks its heading and sentence, the settings-row shape. */
+.sdl-drag-list.is-stacked .sdl-drag-who {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sdl-ribbon-name { display: block; }
+
+.sdl-ribbon-sub {
+  display: block;
+  font-size: 0.8rem;
+}
+
+/* The kind's colour, as the ribbon wears it on the card. */
+.sdl-ribbon-swatch {
+  border-radius: 3px;
+  flex: 0 0 auto;
+  height: 12px;
+  width: 12px;
+}
+
+.sdl-dp-pair-inputs { display: flex; align-items: center; gap: 8px; }
+
+.sdl-dp-pair-inputs .input-control { flex: 1 1 0; min-width: 0; }
+
+/* The shared file picker's list: a two-line row with a right-hand figure.
+   Layout only — the row itself is Bootstrap's .form-check and the modal and
+   button are the host's own. */
+.sdl-files {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.sdl-files .form-check {
+  align-items: center;
+  display: flex;
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  border-radius: 0.25rem;
+}
+
+/* A row the caller disabled: dimmed and out of reach. */
+.sdl-files .form-check.is-disabled {
+  opacity: 0.55;
+}
+
+.sdl-files .form-check-input {
+  flex: 0 0 auto;
+  margin: 0;
+  /* Bootstrap's own `.form-check-input` is absolutely positioned and pulled
+     back with a negative margin; in this flex row it must be an ordinary
+     item, or it draws on top of the label. */
+  position: static;
+}
+
+.sdl-files .form-check-label {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.sdl-file-name {
+  display: block;
+  flex: 1 1 auto;
+  font-size: 1rem;
+  font-weight: 600;
+  min-width: 0;
+}
+
+/* The title is clipped rather than allowed to run under the right column. */
+.sdl-file-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sdl-file-name small {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.sdl-file-meta {
+  flex: 0 0 auto;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  margin-left: auto;
+  text-align: right;
+}
+
+.sdl-file-meta b {
+  display: block;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* The downloads view and the download-policy dialogs. */
+
+.sdl-dp-editor-loading {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-height: 0;
+}
+
+/* The downloads view: one card per ledger row, read from the plugin's own
+   ledger (the heartbeat refreshes them; the page never asks a downloader).
+   The surface (background, radius, ring) is Bootstrap's `.card`; this block
+   is the layout and the pieces, drawn from currentColor so a theme follows. */
+.sdl-dl-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 16px;
+  padding: 14px 16px;
+  cursor: pointer;
+}
+
+/* A fixed 16:9 cover. `min-height: 0` keeps a themed image rule from
+   stretching the flex item; the box is a link once imported, a button before. */
+.sdl-dl-cover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  flex: 0 0 auto;
+  width: 176px;
+  height: 99px;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  opacity: 0.95;
+}
+
+.sdl-dl-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sdl-dl-cover svg {
+  opacity: 0.45;
+}
+
+a.sdl-dl-cover,
+button.sdl-dl-cover {
+  color: inherit;
+  text-decoration: none;
+}
+
+button.sdl-dl-cover {
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* The text column: the title and chips block, then the status line. */
+.sdl-dl-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 8px;
+}
+
+.sdl-dl-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+}
+
+.sdl-dl-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sdl-dl-title {
+  font-weight: 600;
+  font-size: 1.2rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.sdl-dl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sdl-dl-chip {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  white-space: nowrap;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.sdl-dl-chip-link,
+.sdl-dl-chip-link:hover,
+.sdl-dl-chip-link:focus {
+  color: inherit;
+  text-decoration: none;
+}
+
+.sdl-dl-chip-link {
+  cursor: pointer;
+}
+
+.sdl-dl-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sdl-dl-bar {
+  width: min(280px, 40vw);
+  height: 6px;
+  margin: 0;
+}
+
+.sdl-dl-speed,
+.sdl-dl-note {
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+.sdl-dl-tip {
+  cursor: help;
+  border-bottom: 1px dotted currentColor;
+}
+
+/* The toolbar follows the scene list's: a centred, wrapping row. */
+.sdl-dl-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.sdl-dl-search {
+  flex: 0 0 15rem;
+  width: 15rem;
+}
+
+.sdl-dl-status-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sdl-dl-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+/* Keeps the no-filter row's label on the same left edge as the dotted ones. */
+.sdl-dl-dot-spacer {
+  width: 0.5rem;
+  flex: none;
+}
+
+.sdl-dl-index {
+  margin: 2px 0 6px;
+}
+
+.sdl-dl-pager {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+/* The right side. The action column reserves three default buttons, so the
+   time sits at the same x on every row. */
+.sdl-dl-aside {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+
+.sdl-dl-time {
+  font-size: 0.9rem;
+  opacity: 0.7;
+  white-space: nowrap;
+}
+
+.sdl-dl-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 9.75rem;
+}
+
+@media (max-width: 640px) {
+/* Narrow screens: the cover stays beside the title block; the status line and
+   the footer each take a full row. */
+.sdl-dl-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px;
+  }
+
+.sdl-dl-cover {
+    width: 96px;
+    height: 54px;
+  }
+
+.sdl-dl-main {
+    display: contents;
+  }
+
+.sdl-dl-text {
+    flex: 1 1 0;
+  }
+
+.sdl-dl-line {
+    flex: 1 1 100%;
+  }
+
+.sdl-dl-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    font-size: 1rem;
+  }
+
+.sdl-dl-bar {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+.sdl-dl-aside {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+.sdl-dl-actions {
+    min-width: 0;
+  }
+}
+
+/* A state button that is still working: the spinner leads the word. */
+.sdl-push-main .spinner-border { margin-inline-end: 6px; }
+
+.sdl-push-split { display: inline-flex; }
+
+.sdl-push-split .sdl-push-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+
+.sdl-push-split .sdl-push-caret {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 1px solid rgba(0, 0, 0, 0.25);
+  padding: 0 6px;
+  line-height: 1;
+}
+
+/* The pane scrolls, not the dialog: the header and the footer stay put. */
+.sdl-download-policies .modal-body { padding: 0; }
+
+/* The path-test dialog draws no panes of its own; its note needs the
+   gutter the pane layout supplies in the main dialog. */
+.sdl-path-test .modal-body { padding: 14px; }
+
+.sdl-path-test .modal-body p { margin: 0; }
+
+.sdl-dp-hint { font-size: 12px; margin-top: 2px; }
+
+.sdl-dp-pane {
+  display: grid; grid-template-columns: 200px 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0; height: clamp(320px, 66vh, 600px); max-height: 66vh;
+  border: 1px solid var(--secondary); border-radius: 6px; overflow: hidden;
+}
+
+.sdl-dp-list {
+  background: var(--sdl-card-2);
+  border-right: 1px solid var(--secondary);
+  padding: 6px; min-height: 0; overflow-y: auto;
+}
+
+.sdl-dp-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 8px 10px; border: 0; border-radius: 4px; background: transparent;
+  color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+
+.sdl-dp-item small { margin-left: auto; opacity: 0.6; font-size: 11.5px; }
+
+.sdl-dp-item.sdl-dp-on { background: var(--primary); color: #fff; }
+
+.sdl-dp-new {
+  margin-top: 6px; width: 100%; padding: 7px 9px; border: 0; border-radius: 4px;
+  background: transparent;
+  font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+
+/* One source of vertical rhythm: the fields are a flex column, and each field
+   is the shared dialog's label-left grid. */
+.sdl-dp-editor {
+  display: flex; flex-direction: column; gap: 16px;
+  padding: 14px 16px; min-height: 0; overflow-y: auto;
+}
+
+.sdl-dp-toggles {
+  display: grid; grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr); gap: 14px; width: 100%;
+}
+
+.sdl-dp-toggles label { display: flex; align-items: center; gap: 7px; margin: 0; }
+
+.sdl-dp-mapping { display: flex; flex-direction: column; gap: 8px; }
+
+.sdl-dp-mapping-controls {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 991.98px) {
+/* Below the dialog's large width the dialog is 500px wide, and a 200px list
+   leaves the editor too narrow for its fields; the list becomes a strip on
+   top and the editor keeps the full width. */
+.sdl-dp-pane {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: clamp(320px, 72vh, 640px);
+  }
+
+.sdl-dp-list {
+    display: flex; align-items: center; gap: 6px;
+    border-right: 0; border-bottom: 1px solid var(--secondary);
+    overflow-x: auto; overflow-y: hidden;
+  }
+
+.sdl-dp-item { width: auto; flex: 0 0 auto; white-space: nowrap; }
+
+.sdl-dp-item small { margin-left: 6px; }
+
+.sdl-dp-new {
+    margin-top: 0; width: auto; flex: 0 0 auto; white-space: nowrap;
+  }
+}
+
+.sdl-dp-preview { border: 1px solid var(--secondary); border-radius: 6px; margin-top: 12px; overflow: hidden; }
+
+.sdl-dp-preview-row { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: center; padding: 8px 12px; font-size: 12.5px; border-bottom: 1px solid var(--secondary); }
+
+.sdl-dp-preview-row:last-child { border-bottom: 0; }
+

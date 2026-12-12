@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "about": "Every plugin setting Stash stores under configuration.plugins.stashDiscoverLite. Read from both the bundle and the Python backend; it is the one place a key's type and default are written down. `configured` marks the provider switches whose unset answer is 'on when it was configured' rather than a fixed value.",
+  "keys": {
+    "sources": { "type": "json", "default": [] },
+    "scraperBackend": { "type": "json", "default": {} },
+    "downloadProfiles": { "type": "json", "default": [] },
+    "overviewLayout": {
+      "type": "json",
+      "default": [
+        { "type": "scene.subscribed" },
+        { "type": "scene.latest" },
+        { "type": "scene.trending" },
+        { "type": "performer.recent" },
+        { "type": "performer.costars" },
+        { "type": "performer.trending" }
+      ]
+    },
+    "cardRibbon": {
+      "type": "json",
+      "default": [
+        { "kind": "preview", "enabled": true },
+        { "kind": "wanted", "enabled": true },
+        { "kind": "ignored", "enabled": true },
+        { "kind": "owned", "enabled": true },
+        { "kind": "rank", "enabled": true }
+      ]
+    },
+
+    "autoScan": { "type": "bool", "default": false },
+    "importMetadata": { "type": "bool", "default": false },
+    "importGenerate": { "type": "bool", "default": false },
+    "syncEnabled": { "type": "bool", "default": true },
+    "performerFilter": { "type": "json", "default": { "library": ["remote"] } },
+    "sceneFilter": {
+      "type": "json",
+      "default": {
+        "released": ["released"],
+        "scene_state": ["normal"],
+        "library": ["missing"]
+      }
+    },
+    "uiLocale": { "type": "string", "default": "" },
+    "imageCacheEnabled": { "type": "bool", "default": true },
+    "searchAdvanced": { "type": "json", "default": {} },
+    "searchPrefs": { "type": "json", "default": {} },
+    "trailerAutoplay": { "type": "bool", "default": true },
+    "trailerMuted": { "type": "bool", "default": true },
+    "indexerEnabled": {
+      "type": "bool",
+      "default": false,
+      "configured": true
+    },
+    "downloaderEnabled": {
+      "type": "bool",
+      "default": false,
+      "configured": true
+    },
+
+    "modalAfter": {
+      "type": "enum",
+      "values": ["close", "stay", "next"],
+      "default": "close"
+    },
+    "mediaScope": {
+      "type": "enum",
+      "values": ["all", "shots", "trailers", "off"],
+      "default": "all"
+    },
+    "shotsRoute": {
+      "type": "enum",
+      "values": ["prefer-direct", "prefer-cache", "direct", "cache"],
+      "default": "prefer-direct"
+    },
+    "indexerType": {
+      "type": "enum",
+      "values": ["jackett", "prowlarr", "torznab"],
+      "default": "jackett"
+    },
+    "downloaderType": {
+      "type": "enum",
+      "values": ["qbittorrent", "transmission"],
+      "default": "qbittorrent"
+    },
+
+    "recentDays": { "type": "number", "default": 30, "min": 1 },
+    "recentRefreshHours": { "type": "number", "default": 24, "min": 1 },
+    "entityRefreshHours": { "type": "number", "default": 24, "min": 1 },
+    "latestEnabled": { "type": "bool", "default": true },
+    "trendEnabled": { "type": "bool", "default": true },
+    "latestRows": {
+      "type": "number",
+      "default": 200,
+      "min": 100,
+      "max": 1000
+    },
+    "trendRows": {
+      "type": "number",
+      "default": 200,
+      "min": 100,
+      "max": 1000
+    },
+    "indexerTimeout": {
+      "type": "number",
+      "default": 120,
+      "min": 10,
+      "max": 600
+    },
+    "imageCacheMb": { "type": "number", "default": 512, "min": 16 },
+    "shotsCacheMb": { "type": "number", "default": 512, "min": 16 },
+    "trailersCacheMb": { "type": "number", "default": 2048, "min": 16 },
+
+    "jackettUrl": { "type": "string", "default": "" },
+    "jackettApiKey": { "type": "string", "default": "" },
+    "prowlarrUrl": { "type": "string", "default": "" },
+    "prowlarrApiKey": { "type": "string", "default": "" },
+    "torznabUrl": { "type": "string", "default": "" },
+    "torznabApiKey": { "type": "string", "default": "" },
+    "qbittorrentUrl": { "type": "string", "default": "" },
+    "qbittorrentUsername": { "type": "string", "default": "" },
+    "qbittorrentPassword": { "type": "string", "default": "" },
+    "qbittorrentAuthMode": {
+      "type": "string",
+      "default": "credential",
+      "values": ["credential", "token"]
+    },
+    "qbittorrentToken": { "type": "string", "default": "" },
+    "transmissionUrl": { "type": "string", "default": "" },
+    "transmissionUsername": { "type": "string", "default": "" },
+    "transmissionPassword": { "type": "string", "default": "" },
+    "whisparrUrl": { "type": "string", "default": "" },
+    "whisparrApiKey": { "type": "string", "default": "" },
+    "whisparrEnabled": {
+      "type": "bool",
+      "default": false,
+      "configured": true
+    },
+    "whisparrQualityProfileId": { "type": "string", "default": "" },
+    "whisparrRoots": { "type": "string", "default": "[]" },
+    "whisparrMovieTagIds": { "type": "string", "default": "[]" },
+    "whisparrGroupId": { "type": "string", "default": "" },
+    "whisparrGroupName": { "type": "string", "default": "" },
+    "whisparrTagIds": { "type": "string", "default": "[]" }
+  }
+}
