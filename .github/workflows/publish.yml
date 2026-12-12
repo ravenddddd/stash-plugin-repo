@@ -42,6 +42,7 @@ env:
   SOURCES: |
     ravenddddd/external-player-launcher
     ravenddddd/mangaTools
+    ravenddddd/stashDiscoverLite
 
 jobs:
   publish:
@@ -89,13 +90,23 @@ jobs:
       #
       # `pnpm build` after it is not redundant for every plugin — some build only
       # there — and costs a rebuild of the ones that build in `test` too.
+      #
+      # A source's `test` may also lint its Python, which needs a tool the
+      # runner does not have; requirements-dev.txt is that source's pin, and
+      # only sources that ship one install anything.
       - name: Test and build each source
         run: |
           while read -r repo; do
             [ -n "$repo" ] || continue
             name="${repo##*/}"
             echo "── $name"
-            ( cd ".source/$name" && pnpm install --frozen-lockfile && pnpm test && pnpm build )
+            (
+              cd ".source/$name"
+              if [ -f requirements-dev.txt ]; then
+                python -m pip install -q -r requirements-dev.txt
+              fi
+              pnpm install --frozen-lockfile && pnpm test && pnpm build
+            )
           done <<< "$SOURCES"
 
       # A source's build writes dist/ with the plugin's manifest, its bundle, its

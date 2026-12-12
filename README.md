@@ -30,6 +30,7 @@ plugin, change its source and let this rebuild:
 |---|---|
 | external-player-launcher | https://github.com/ravenddddd/external-player-launcher (a fork of [esumaka's](https://github.com/esumaka/external-player-launcher)) |
 | mangaTools | https://github.com/ravenddddd/mangaTools |
+| stashDiscoverLite | https://github.com/ravenddddd/stashDiscoverLite |
 
 Manga Reader used to be a third plugin here. It was folded into Manga Tools —
 the reading half is part of that bundle now — and is no longer built or
