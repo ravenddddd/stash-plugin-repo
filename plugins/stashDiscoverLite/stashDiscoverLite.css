@@ -253,6 +253,14 @@ body.sdl-dialog-metrics.modal-open {
    the heart. */
 button.sdl-state-btn.is-off { color: rgba(191, 204, 214, 0.5); }
 
+/* The labelled variant on an entity page's action row: a normal secondary
+   button, its icon and word apart. */
+.sdl-state-btn-labelled {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 /*
  * The state section in Stash's list sidebars (features/entity/state-filter-*).
  *
@@ -1287,6 +1295,10 @@ body.sdl-dialog-metrics .Lightbox { z-index: 1075; }
 /* The action row under the entity pages' details: Stash's own `details-edit`
    row, spaced off the last field. */
 .sdl-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
   margin-top: 0.75rem;
 }
 
@@ -1975,8 +1987,8 @@ body.sdl-dialog-metrics .Lightbox { z-index: 1075; }
 .sdl-source-name { font-weight: 600; }
 
 /* The marker is Stash's own Badge (Bootstrap 4): "Default" is the source the
-   order puts first, "This tab" the session's pick. Only the vertical rhythm
-   is ours — the badge sits on the name's line. */
+   order puts first, "This browser" the browser's pick. Only the vertical
+   rhythm is ours — the badge sits on the name's line. */
 .sdl-source-badge { white-space: nowrap; }
 
 .sdl-source-endpoint {

@@ -1,137 +1,107 @@
 # stashDiscoverLite
 
-A fork of [stashDiscover](https://github.com/k6cc/stash-jav-tools/tree/main/stashDiscover),
-from k6cc's `stash-jav-tools` monorepo.
+A fork of [k6cc's stashDiscover](https://discourse.stashapp.cc/t/stashdiscover/17710),
+with the UI matched to Stash's own pages and a set of new features.
 
-It finds scenes on the stash-box sources you configure that your library does
-not own yet, and brings them into reach: a **Discover tab** on performer,
-studio and tag pages, and a **Discover page** for the entities you follow and
-what is trending.
+It keeps most of the original's features and adds tag support on par with
+performers and studios, a download ledger, media caches for shots and trailers
+with a scraper chain, and data that persists on the Stash host. However, a few
+smaller features of stashDiscover are missing, and it only works with standard
+stash-box sources. ThePornDB, for example, is not supported.
 
 ## What it does
 
-- A **Discover tab** on performer, studio and tag pages lists the source's
-  scenes for that entity, with the same list chrome as Stash's own pages.
-- A **Discover page** with four views: an overview of the sections you choose,
-  the scene lists (subscribed, newest, trending, cached and search), the
-  library's performers, and the download ledger.
-- Follow performers, studios and tags for their recent releases; ignore or want
-  individual scenes.
-- Open a scene dialog, import a performer, studio or tag into Stash, search the
-  configured indexer for a download source and hand it to a downloader or
-  Whisparr.
-- English, Simplified Chinese, Traditional Chinese and Japanese.
+- **Discover.** Subscribe to performers, studios and tags to follow their
+  recent releases. Browse the source's newest and trending scenes, search for a
+  specific one, or open the Discover tab on an entity page to walk its full
+  filmography. The lists use Stash's own filtering and sorting, so the list
+  toolbar, filter dialog and sidebar work as they do on Stash's pages.
+- **Scene dialog.** The dialog presents the full box record for a missing
+  scene, with performers, studios and tags linking to their own pages. Mark it
+  as wanted or ignored. Browse the scene's shots and trailer, with a
+  configurable scraper chain. Search a chosen indexer and download a result
+  through the chosen downloader, or send a StashDB scene to Whisparr.
+- **Downloads.** Find a release through an indexer (such as Jackett or
+  Prowlarr), send it to a downloader (such as qBittorrent or Transmission) or
+  to Whisparr, and track its progress and status. A finished file can be
+  automatically scanned into Stash, with optional generation, and the scene's
+  missing metadata can be filled from the stash-box.
+- **Settings.** Manage stash-box sources, the indexer, downloader and Whisparr
+  connections, the sync schedule, cache limits and the scraper chain. Database
+  tools back up, restore or clear the plugin's data.
+- **Languages.** English, Simplified Chinese, Traditional Chinese and Japanese
+  are supported today, following Stash's interface language. More translations
+  are welcome as issues or pull requests.
 
 ## Requirements
 
-- A current Stash release. The plugin targets the current version, and its
-  database refuses a newer schema instead of rebuilding it.
-- **Python 3**, available to the Stash process. The backend is Python: every
-  operation and task is one process. The official Stash Docker image does not
-  include Python, so a Docker install needs it added to the image, or Stash run
-  outside the container with Python installed. Without it the backend probe
-  fails and the plugin's data path is unavailable.
-- At least one stash-box source. ThePornDB is not supported: it does not speak
-  stash-box GraphQL, and the capability probe reports it as unsupported.
-- Optional: an indexer (Jackett, Prowlarr or a Torznab endpoint) for download
-  search, a downloader (qBittorrent or Transmission), and Whisparr.
+- **Stash 0.31 or later** (developed and tested on 0.32).
+- **Python 3.8 or later** (developed and tested on 3.14), available to the
+  Stash process.
+- **At least one [stash-box](https://github.com/stashapp/stash-box) source,
+  v0.10.0 or later.** ThePornDB is not supported: its API is not the standard
+  stash-box GraphQL schema.
+- Optional:
+  - Indexer: Jackett, Prowlarr or any Torznab endpoint, for download search;
+  - Downloader: qBittorrent 4.1 or later (tested on 5.x) or Transmission 4.0
+    or later;
+  - Whisparr v3.
 
 ## Installation
 
-The repository is not yet published to a public plugin source. Build it and
-install the zip through Stash's plugin manager, or serve a local index and
-install from that:
+Add this source under **Settings → Plugins → Available Plugins → Add Source**:
 
-```bash
-pnpm install
-pnpm build
-# dist/ is the plugin directory; zip its contents flat, with a manifest whose
-# version matches the index entry's.
+```
+https://ravenddddd.github.io/stash-plugin-repo/index.yml
 ```
 
-Once the plugin is in an index, install it from Stash's Plugins page.
+Install **stashDiscoverLite** from the plugin manager, then reload plugins.
 
-## Usage
+To install without an index, download the zip from the
+[latest release](https://github.com/ravenddddd/stashDiscoverLite/releases/latest)
+and unpack it into a directory named `stashDiscoverLite` under the directory
+Stash loads plugins from.
 
-- **Discover tab.** Injected into a performer, studio or tag page; it lists
-  that entity's scenes from the current source. The entity's follow/ignore
-  state is set from the row Stash already draws for it.
-- **Discover page.** Added to Stash's navigation on first install; removing it
-  from Stash's Interface menu hides it for good. Its tabs are Overview, Scenes,
-  Performers and Downloads.
-- **Scene dialog.** Opens from a card: want or ignore the scene, open it in
-  Stash when the library has it, search indexers and hand a result to the
-  downloader or Whisparr.
-- **Settings.** The plugin's settings page is linked from Stash's Plugins
-  settings card: sources, indexer and downloader providers, Whisparr, the sync
-  schedule, cache budgets and the database tools.
+## Support
 
-### Where the data lives
-
-- Scene decisions, the catalog and the crawler's state are in the plugin's own
-  SQLite database, `data/sdl.sqlite3`, so they survive a private window or a
-  cleared browser.
-- The follow/ignore state of performers, studios and tags is a custom field on
-  Stash's own records (`plugin.stashDiscoverLite.state`), where Stash can see
-  it.
-- Preferences and provider credentials are plugin settings, which Stash stores
-  under `configuration.plugins`.
-- The plugin process also reads Stash's own SQLite database read-only, to mirror
-  the library links and entity states its lists filter on. Stash does not
-  document this interface for plugins; when the read fails, the previous mirror
-  is kept and the plugin continues.
-
-## Limitations
-
-- **stash-box only.** No ThePornDB or other REST sources.
-- **The catalog is a cache.** Sync refreshes the subscription window, a view's
-  stream stores the pages it needs, and Scan walks an entity deeper; a full
-  mirror of a source is not the goal.
-- **Only the current Stash version is supported**, and the plugin needs Python
-  for the server-side half (see Requirements).
+Support is best-effort, with no SLA. Bug reports and feature requests go to
+[GitHub Issues](https://github.com/ravenddddd/stashDiscoverLite/issues).
 
 ## Development
 
+### Install
+
+- [Node.js](https://nodejs.org/), minimum version 20.11.
+- [pnpm 10](https://pnpm.io/installation) - Package manager.
+- [Python](https://www.python.org/), minimum version 3.8 - The backend runtime.
+
+### Commands
+
 ```bash
 pnpm install
-python -m pip install -r requirements-dev.txt   # ruff, for `pnpm lint:py`
+python -m pip install -r requirements-dev.txt
 pnpm test        # lint, format check, typecheck, build, unit tests, Python lint and tests
 pnpm build       # dist/
+
+# dev:install talks to a real instance, named by STASH_URL (and STASH_API_KEY
+# when it is passworded), read from .env or the environment.
+cp .env.example .env
 pnpm dev:install # build and install onto the instance STASH_URL names
 ```
 
-The end-to-end smoke needs a real instance with this plugin installed:
+### Documentation
 
-```bash
-cp .env.example .env   # STASH_URL, and STASH_API_KEY when the instance is passworded
-pnpm test:e2e
-```
-
-It uses the system Edge (`channel: "msedge"`) and only opens Stash to check that
-the bundle loaded and reported its version; behaviour is covered by the unit
-and Python suites. Read more in:
-
-- `doc/architecture.md` — the decisions and invariants;
+- `doc/architecture.md` — the plugin's core design: participants, channels and
+  the browser and Python halves;
 - `doc/ops.md` — every mode and store operation;
-- `tests/NOTES.md` — test commands and the E2E constraints.
+- `tests/NOTES.md` — test commands and constraints.
 
-## About this fork
+## Licence
 
-- **Its own plugin ID**, `stashDiscoverLite`: settings, routes and DOM classes
-  do not collide with the upstream plugin, so both can be installed at once.
-- **Rebuilt for maintainability.** The upstream sources are two 5,000+ line
-  JavaScript files joined by a shared `window` namespace; this fork moved them
-  to TypeScript modules bundled by esbuild, with a test suite behind them.
-- **A narrower asset mapping.** Only `assets/` is served publicly at
-  `/plugin/stashDiscoverLite/assets/`; the upstream manifest mapped the whole
-  plugin directory, which published its Python sources.
-
-The combined work is distributed under the **GNU Affero General Public License
-v3** (`LICENSE`); it includes this fork's original code and the UI under
-`src/native/`, which is derived from Stash. The portions derived from
-stashDiscover remain under MIT, retained in `LICENSES/MIT.txt`; that licence is
-not an alternative licence for the combined work. See `NOTICE` for the
-provenance.
+The plugin is distributed under the **GNU Affero General Public License v3**
+([LICENSE](LICENSE)). It is a fork of stashDiscover, whose MIT-licensed
+portions are retained in [LICENSES/MIT.txt](LICENSES/MIT.txt). See
+[NOTICE](NOTICE) for the third-party components and the provenance.
 
 ## Credits
 
