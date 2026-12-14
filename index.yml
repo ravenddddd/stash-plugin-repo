@@ -1,0 +1,8 @@
+- id: stashDiscoverLite
+  name: stashDiscoverLite
+  metadata:
+    description: Finds scenes on your stash-box sources that your library doesn't own yet. Subscribe to performers, studios and tags, browse each scene's full box record, search indexers, and hand a result to a downloader or Whisparr, with everything stored on the Stash host. A fork of k6cc's stashDiscover.
+  version: 1.0.1-13a72b8
+  date: 2026-12-14 20:18:56
+  path: stashDiscoverLite.zip
+  sha256: 1dfe68670c45b19c327342b3eec68905ca7239b75e8ad25f1ba6d1f6135ef7ed
