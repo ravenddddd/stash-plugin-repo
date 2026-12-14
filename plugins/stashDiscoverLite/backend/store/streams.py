@@ -61,79 +61,83 @@ def entity_key(kind, ids):
     return "entity:{}:{}".format(kind, ",".join(values))
 
 
+# Column order and the type each one is read and written as. The reader and
+# the partial writer share this list, so a new field is one entry here plus
+# the DDL.
+_FIELDS = (
+    ("pages", int),
+    ("total", int),
+    ("fetched_at", int),
+    ("lock_at", int),
+    ("head_id", str),
+    ("baseline_at", str),
+    ("watermark", str),
+)
+
+
 def get(conn, endpoint, stream):
+    columns = ", ".join(name for name, _kind in _FIELDS)
     row = conn.execute(
-        "SELECT pages, total, fetched_at, lock_at, head_id,"
-        " baseline_at, watermark"
-        " FROM stream_state WHERE endpoint=? AND stream=?",
+        "SELECT {} FROM stream_state WHERE endpoint=? AND stream=?".format(
+            columns
+        ),
         (endpoint, stream),
     ).fetchone()
     if not row:
         return None
     return {
-        "pages": int(row[0] or 0),
-        "total": int(row[1] or 0),
-        "fetched_at": int(row[2] or 0),
-        "lock_at": int(row[3] or 0),
-        "head_id": str(row[4] or ""),
-        "baseline_at": str(row[5] or ""),
-        "watermark": str(row[6] or ""),
+        name: (
+            int(row[index] or 0)
+            if kind is int
+            else str(row[index] or "")
+        )
+        for index, (name, kind) in enumerate(_FIELDS)
     }
 
 
 def save(conn, endpoint, stream, pages=None, total=None,
          fetched_at=None, lock_at=None, head_id=None,
          baseline_at=None, watermark=None):
-    """Write one stream's state; `None` keeps the stored value."""
-    now = db.now_ms()
-    current = get(conn, endpoint, stream) or {
-        "pages": 0,
-        "total": 0,
-        "fetched_at": 0,
-        "lock_at": 0,
-        "head_id": "",
-        "baseline_at": "",
-        "watermark": "",
+    """Write one stream's state; `None` keeps the stored value.
+
+    Only the fields the caller names are written, and `0`/`""` clear them.
+    A read-modify-write would let two writers — a read's clock and a scan's
+    page cursor — overwrite each other's columns from a stale snapshot. Two
+    writers of the *same* column are still last-writer-wins, so a caller must
+    not recompute a shared column from an older read.
+    """
+    provided = {
+        "pages": pages,
+        "total": total,
+        "fetched_at": fetched_at,
+        "lock_at": lock_at,
+        "head_id": head_id,
+        "baseline_at": baseline_at,
+        "watermark": watermark,
     }
-    values = {
-        "pages": current["pages"] if pages is None else int(pages),
-        "total": current["total"] if total is None else int(total),
-        "fetched_at": current["fetched_at"] if fetched_at is None else int(fetched_at),
-        "lock_at": current["lock_at"] if lock_at is None else int(lock_at),
-        "head_id": current["head_id"] if head_id is None else str(head_id),
-        "baseline_at": (
-            current["baseline_at"]
-            if baseline_at is None
-            else str(baseline_at)
-        ),
-        "watermark": (
-            current["watermark"] if watermark is None else str(watermark)
-        ),
-    }
-    conn.execute(
-        "INSERT INTO stream_state"
-        "(endpoint, stream, pages, total, fetched_at, lock_at, head_id,"
-        " baseline_at, watermark)"
-        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)"
-        " ON CONFLICT(endpoint, stream) DO UPDATE SET"
-        " pages=excluded.pages, total=excluded.total,"
-        " fetched_at=excluded.fetched_at, lock_at=excluded.lock_at,"
-        " head_id=excluded.head_id, baseline_at=excluded.baseline_at,"
-        " watermark=excluded.watermark",
-        (
-            endpoint,
-            stream,
-            values["pages"],
-            values["total"],
-            values["fetched_at"],
-            values["lock_at"],
-            values["head_id"],
-            values["baseline_at"],
-            values["watermark"],
-        ),
-    )
-    conn.commit()
-    return {"endpoint": endpoint, "stream": stream, **values, "at": now}
+    fields = []
+    values = []
+    for name, kind in _FIELDS:
+        value = provided[name]
+        if value is None:
+            continue
+        fields.append(name)
+        values.append(int(value) if kind is int else str(value))
+    if fields:
+        columns = ", ".join(fields)
+        marks = ", ".join("?" for _ in fields)
+        updates = ", ".join(
+            "{0}=excluded.{0}".format(name) for name in fields
+        )
+        conn.execute(
+            "INSERT INTO stream_state(endpoint, stream, {columns})"
+            " VALUES(?, ?, {marks})"
+            " ON CONFLICT(endpoint, stream) DO UPDATE SET {updates}".format(
+                columns=columns, marks=marks, updates=updates
+            ),
+            (endpoint, stream, *values),
+        )
+        conn.commit()
 
 
 def lock(conn, endpoint, stream):

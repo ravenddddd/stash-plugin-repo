@@ -1832,12 +1832,41 @@ body.sdl-dialog-metrics .Lightbox { z-index: 1075; }
   width: 100%;
 }
 
+/* The label column of a settings row keeps at least half the row, whatever the
+   control beside it does: Stash lets the label shrink to a word per line, which
+   an English description reaches quickly. The control sizes to its own content
+   and sits against the right edge, with a gap between the two. A control that
+   needs more than the other half is too wide for this row shape: the row wraps
+   and the control takes a line of its own, still right-aligned, rather than
+   crushing the label. Below 720px the row is already a column (the media query
+   at the end of this file). */
+@media (min-width: 721px) {
+  .sdl-dp-settings .setting.sdl-setting-row {
+    flex-wrap: wrap;
+    gap: 24px;
+  }
+
+  .sdl-dp-settings .setting.sdl-setting-row > div:first-child {
+    flex: 1 1 50%;
+    min-width: 50%;
+  }
+
+  .sdl-dp-settings .setting.sdl-setting-row > div:last-child {
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+}
+
 /* Stash's global `select` rule draws the caret 2px from the right edge and
    leaves Bootstrap's padding in place, so a long option runs into it. The
-   plugin's settings selects give the glyph room; the select grows with the
-   added padding because its width is content-sized. */
+   plugin's settings selects give the glyph room and size to their widest
+   option: Bootstrap's `width: 100%` lets a long hint squeeze the control,
+   which clipped the English labels. No `max-width: 100%`: a percentage here
+   resolves against the row's content-sized control cell, feeds back into its
+   width and clips the select again. */
 .sdl-dp-settings select.input-control {
   padding-right: 1.75rem;
+  width: max-content;
 }
 
 /* The cache card's tab row: the card has no padding of its own, so the nav
@@ -1868,35 +1897,10 @@ body.sdl-dialog-metrics .Lightbox { z-index: 1075; }
   white-space: pre-line;
 }
 
-/* The source list: Stash's setting row shape, one row per stash-box. The
-   switch is the row's native control; the grip is the only drag handle. */
-/* The source heading is a setting row with the add button where a control
-   goes: heading left, button right, both starting at the row's top. */
-.setting-section .setting.sdl-setting-block { align-items: flex-start; }
-
-.setting-section .setting.sdl-setting-block > div:first-child {
-  flex: 1 1 auto;
-  min-width: 0;
-  text-align: left;
-}
-
-.setting-section .setting.sdl-setting-block > div:last-child {
-  min-width: 0;
-  text-align: right;
-}
-
-.setting-section .setting.sdl-setting-block h3 { margin-bottom: 0.25rem; }
-
-.setting-section .setting.sdl-setting-block .sub-heading { line-height: 1.5; }
-
-.sdl-source-actions {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-}
-
 .sdl-source-refresh svg { margin-right: 4px; }
 
+/* The source list: Stash's setting row shape, one row per stash-box. The
+   switch is the row's native control; the grip is the only drag handle. */
 .sdl-source-list { width: 100%; }
 
 .sdl-source-empty {
@@ -2054,13 +2058,11 @@ a.sdl-source-count-ignored:hover { opacity: 1; }
 }
 
 .sdl-scraper-caret {
-  color: var(--sdl-sx-text);
+  color: currentColor;
   line-height: 0;
   margin: 0;
   padding: 0;
 }
-
-.sdl-scraper-caret:hover { color: inherit; }
 
 .sdl-scraper-row { align-items: center; }
 
@@ -2322,7 +2324,8 @@ a.sdl-source-count-ignored:hover { opacity: 1; }
 }
 
 /* The defaults rows: three fixed columns, so the controls line up between the
-   scene row and the performer row. */
+   scene row and the performer row. They keep Stash's own row layout (`plain`
+   on the Setting): the 3×160px grid is wider than the label's half. */
 .sdl-dp-setting-grid {
   display: grid;
   grid-template-columns: repeat(3, 160px);

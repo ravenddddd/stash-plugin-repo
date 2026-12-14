@@ -123,13 +123,18 @@ def safe_text(value):
         return value.encode("utf-8", "replace").decode("utf-8")
 
 
+def emit_answer(answer):
+    """Write one already-shaped `{"output"}` or `{"error"}` line unchanged."""
+    print(json.dumps(answer, ensure_ascii=False), flush=True)
+
+
 def emit_result(obj):
     """The one line stdout carries. Nothing is logged for it: an operation that
     succeeds is the normal case, and a page makes several of them per visit —
     the log is for the ones that did not."""
-    print(json.dumps({"output": obj}, ensure_ascii=False), flush=True)
+    emit_answer({"output": obj})
 
 
 def emit_error(msg):
     log.warn("error → {}".format(msg[:200]))
-    print(json.dumps({"error": msg}, ensure_ascii=False), flush=True)
+    emit_answer({"error": msg})

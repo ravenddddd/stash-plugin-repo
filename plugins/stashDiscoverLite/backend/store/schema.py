@@ -1,13 +1,18 @@
 """The database schema.
 
 `_SCHEMA` is the schema as it is, not a history of it, so `ensure_schema`
-builds a fresh file from it, repairs one left half-created at the current
-version, and refuses a file whose version this build does not know.
+builds a fresh file from it, adds the objects an existing file is missing,
+and refuses a file whose version this build does not know. Creating the
+schema is additive: a table added by a newer build is created in an existing
+file without dropping a row, so `SCHEMA_VERSION` need not move when the DDL
+only grows.
 
 After 1.0.0 the schema changes at most once per public release, folded in
 before it. Rebuildable data (the catalog, stream state, the media ledgers) is
 not promised compatibility; user data — decisions, the custom fields in Stash,
-the settings — moves forward and is never dropped.
+the settings — moves forward and is never dropped. A change that reshapes an
+existing table is not additive and needs an explicit upgrade path in the
+release, not a rebuild here.
 
 Only the two link tables carry foreign keys. Every other table either outlives
 the catalog row it names (decisions, downloads, the media ledgers) or is
@@ -15,36 +20,11 @@ written before that row exists (the entity caches, a search window), so a
 cascade would delete data that must survive a catalog clear.
 """
 
+import re
+
 from ..core.errors import PluginError
 
 SCHEMA_VERSION = 1
-
-_TABLES = (
-    "scenes",
-    "trend",
-    "owned_keys",
-    "decisions",
-    "sync_state",
-    "sync_summary",
-    "source_caps",
-    "stream_state",
-    "scene_performers",
-    "scene_tags",
-    "box_performers",
-    "box_studios",
-    "box_tags",
-    "box_requests",
-    "image_files",
-    "shot_files",
-    "trailer_files",
-    "entity_states",
-    "performer_links",
-    "downloads",
-    "request_results",
-    "request_pacer",
-    "search_windows",
-    "search_window_rows",
-)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS scenes (
@@ -75,6 +55,10 @@ CREATE TABLE IF NOT EXISTS scenes (
 
 CREATE INDEX IF NOT EXISTS scenes_date ON scenes(endpoint, release_date DESC);
 CREATE INDEX IF NOT EXISTS scenes_stash_key ON scenes(stash_key);
+-- Studio filters, counts and studio walks reach scenes by studio_id. Without
+-- this they scan the whole endpoint (the list-cover index ends in studio_id).
+CREATE INDEX IF NOT EXISTS scenes_studio
+  ON scenes(endpoint, studio_id, release_date DESC);
 -- The list aggregations (the performers page, the co-stars list) reach a scene
 -- by its id and read `release_date` and `studio_id` only. Covering those
 -- columns keeps the join on small index pages instead of taking the whole row
@@ -375,6 +359,14 @@ CREATE TABLE IF NOT EXISTS downloads (
 """
 
 
+# The repair gate reads its expected object names from the DDL, so a table or
+# index added to `_SCHEMA` is the only edit it takes. `_create` makes both
+# kinds; checking only tables would leave a missing index behind the
+# lock-free fast path forever.
+_TABLES = tuple(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", _SCHEMA))
+_INDEXES = tuple(re.findall(r"CREATE INDEX IF NOT EXISTS (\w+)", _SCHEMA))
+
+
 def _drop_tables(conn):
     for table in _TABLES:
         conn.execute("DROP TABLE IF EXISTS {}".format(table))
@@ -393,27 +385,44 @@ def _create(conn):
             conn.execute(statement)
 
 
-def _complete(conn):
-    """True when the target tables are all there.
-
-    A process killed mid-upgrade, or a second process that dropped the tables
-    while the first was creating them, can leave `user_version` at the current
-    value with a partial schema. The check repairs that instead of failing
-    every read with "no such table".
-    """
-    names = {row[0] for row in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'"
-    )}
-    return set(_TABLES).issubset(names)
+def _present(conn):
+    """The table and index names the file currently holds."""
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master"
+            " WHERE type IN ('table', 'index')"
+        )
+    }
 
 
 def complete(conn):
-    """Whether the file has every table the current schema expects."""
-    return _complete(conn)
+    """True when every table and index the target schema names is there.
+
+    A process killed mid-upgrade, or a second process that dropped an object
+    while the first was creating it, can leave `user_version` at the current
+    value with objects missing. The check repairs that instead of failing
+    every read with "no such table".
+    """
+    names = _present(conn)
+    return set(_TABLES).issubset(names) and set(_INDEXES).issubset(names)
+
+
+def tables_complete(conn):
+    """Whether every table is there, indexes aside.
+
+    The backup probe accepts a snapshot a restore can complete: `ensure_schema`
+    recreates a missing index, while a missing table would come back empty.
+    """
+    return set(_TABLES).issubset(_present(conn))
 
 
 def reset(conn):
-    """Drop every table and recreate the current schema (`debug.reset`)."""
+    """Drop every table and recreate the current schema (`db.clear all`).
+
+    The caller holds `db_lock`; this function owns the one transaction that
+    makes the drop-and-create atomic.
+    """
     conn.execute("BEGIN IMMEDIATE")
     try:
         _drop_tables(conn)
@@ -429,23 +438,30 @@ def reset(conn):
 def ensure_schema(conn):
     """Bring the database to SCHEMA_VERSION and return the version.
 
-    The check-and-build runs under one `BEGIN IMMEDIATE`: several plugin
-    processes (an operation, a task, the heartbeat) start at once, and without
-    the write lock one of them can drop the tables another just created.
+    A file already at the current version with every table and index present
+    is answered by a lock-free read. Every store op opens through this check,
+    and taking the database's single write lock just to look puts a reader
+    behind any catalog write for that write's whole duration. Only a file
+    missing an object or carrying an older version takes `BEGIN IMMEDIATE`;
+    the check is repeated under that lock, so two processes racing a fresh
+    file build it once.
 
-    `SCHEMA_VERSION` is the public baseline and `_SCHEMA` is the whole schema,
-    so a fresh file — or one carrying any other version — is built from it.
-    The release's one-off reset script moves a development database onto the
-    baseline by stamping `user_version = 1`, which is what lets it keep the
-    reader's decisions and catalog rows.
+    A file this build cannot complete — a create that did not land — is
+    refused with `common.schemaIncomplete` rather than rebuilt, because
+    dropping `decisions` or `downloads` to make the check pass would lose
+    data that cannot be fetched again. A file from a newer plugin is refused
+    with `common.schemaTooNew`.
     """
+    version = conn.execute("PRAGMA user_version").fetchone()[0] or 0
+    if version == SCHEMA_VERSION and complete(conn):
+        return version
     conn.execute("BEGIN IMMEDIATE")
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0] or 0
-        if version == SCHEMA_VERSION and _complete(conn):
+        if version == SCHEMA_VERSION and complete(conn):
             conn.commit()
             return version
-        if version not in (0, SCHEMA_VERSION):
+        if version > SCHEMA_VERSION:
             # A file this build does not know is not ours to rebuild: a
             # downgrade after a future schema bump would silently drop the
             # reader's decisions. Stash's own database refuses the same way.
@@ -454,9 +470,15 @@ def ensure_schema(conn):
                 version=version,
                 supported=SCHEMA_VERSION,
             )
-        # A fresh file, or one left half-created at the current version.
-        _drop_tables(conn)
+        # A fresh file, an older baseline, or one left half-created: create
+        # only what is missing.
         _create(conn)
+        if not complete(conn):
+            raise PluginError(
+                "common.schemaIncomplete",
+                version=version,
+                supported=SCHEMA_VERSION,
+            )
         conn.execute("PRAGMA user_version = {}".format(SCHEMA_VERSION))
         conn.commit()
         return SCHEMA_VERSION

@@ -7,9 +7,9 @@ reads, and attach the performers, the ranking and the cached image paths.
 import json
 import os
 
-from ...services import images as image_service
-from .. import fields
-from .constants import BATCH, MAX_URLS
+from .. import fields, trend
+from ..cache.pool import present_paths
+from .constants import BATCH, MAX_TAGS, MAX_URLS
 
 LIST_DETAIL_CHARS = 400
 # One IN list per query; keeps below SQLite's bound-parameter limit on old
@@ -49,7 +49,7 @@ _SELECT_PERFORMERS = (
 def _tags(row):
     return [
         tag if isinstance(tag, dict) else {"id": "", "name": str(tag)}
-        for tag in json.loads(row["tags_json"] or "[]")
+        for tag in json.loads(row["tags_json"] or "[]")[:MAX_TAGS]
     ]
 
 
@@ -179,19 +179,15 @@ def _attach_trend(conn, scenes):
 
     One read per endpoint for the page (the ranking table is small and keyed
     by `(endpoint, scene id)`); a scene outside the ranking gets neither
-    field. The total is the stored ranking's row count — the list keeps what
-    its row setting says — not the filtered list's length.
+    field. The total is the stored ranking's size with a scene row
+    (`trend.count`) — the list keeps what its row setting says — not the
+    filtered list's length.
     """
     by_endpoint = {}
     for scene in scenes:
         by_endpoint.setdefault(scene["endpoint"], []).append(scene)
     for endpoint, group in by_endpoint.items():
-        total = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM trend WHERE endpoint = ?", (endpoint,)
-            ).fetchone()[0]
-            or 0
-        )
+        total = trend.count(conn, endpoint)
         ids = [scene["id"] for scene in group]
         ranks = {}
         for start in range(0, len(ids), BATCH):
@@ -239,31 +235,12 @@ def _icon_files(conn, urls):
     return found
 
 
-def _live_local(conn, root, rel_paths):
-    """The cached-file paths whose file is really there.
-
-    A ledger row can outlive its file — a cleared cache directory, a database
-    restored without one. A read that is about to hand such a path to the
-    browser drops the row instead, so the card falls back to the source URL
-    and the prefetch asks for the image again. This is where that gets fixed:
-    a read is the one moment the lie matters.
-    """
-    live = set()
-    dead = []
-    for rel_path in rel_paths:
-        if not rel_path or rel_path in live or rel_path in dead:
-            continue
-        if os.path.exists(os.path.join(root, rel_path)):
-            live.add(rel_path)
-        else:
-            dead.append(rel_path)
-    if dead:
-        conn.executemany(
-            "DELETE FROM image_files WHERE rel_path=?",
-            [(path,) for path in dead],
-        )
-        conn.commit()
-    return live
+def _blank_dead(holders, live):
+    """Blank the cached paths this read cannot serve."""
+    for holder, key in holders:
+        value = holder.get(key)
+        if value and value not in live:
+            holder[key] = ""
 
 
 def _image_fields(scene):
@@ -280,31 +257,30 @@ def _image_fields(scene):
             yield url, "icon_local"
 
 
-def _verify_images(conn, plugin_dir, scenes):
-    """Blank the cached paths this read cannot serve, and drop their rows."""
+def _verify_images(plugin_dir, scenes):
+    """Blank the cached paths this read cannot serve.
+
+    The read never writes the database: a dead ledger row stays for
+    `images.reconcile` (or the next fetch) to remove.
+    """
     if not plugin_dir or not scenes:
         return scenes
     holders = [pair for scene in scenes for pair in _image_fields(scene)]
-    root = image_service.asset_root(plugin_dir)
-    live = _live_local(conn, root, [holder.get(key) for holder, key in holders])
-    for holder, key in holders:
-        value = holder.get(key)
-        if value and value not in live:
-            holder[key] = ""
+    root = os.path.join(plugin_dir, "assets")
+    live = present_paths(root, [holder.get(key) for holder, key in holders])
+    _blank_dead(holders, live)
     return scenes
 
 
-def verify_performer_images(conn, plugin_dir, performers):
+def verify_performer_images(plugin_dir, performers):
     """The same check for a performer list (the ranking's cards)."""
     if not plugin_dir or not performers:
         return performers
     rows = [item for item in performers if isinstance(item, dict)]
     if not rows:
         return performers
-    root = image_service.asset_root(plugin_dir)
-    live = _live_local(conn, root, [item.get("image_local") for item in rows])
-    for item in rows:
-        value = item.get("image_local")
-        if value and value not in live:
-            item["image_local"] = ""
+    holders = [(item, "image_local") for item in rows]
+    root = os.path.join(plugin_dir, "assets")
+    live = present_paths(root, [holder.get(key) for holder, key in holders])
+    _blank_dead(holders, live)
     return performers

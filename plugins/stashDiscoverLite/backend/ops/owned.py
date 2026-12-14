@@ -21,14 +21,13 @@ answer says whether the attempt worked (`refreshed`/`ok`, `detail`), so callers
 can mark what they show as possibly stale.
 """
 
-import os
-
 from ..adapters import stash_db
 from ..core import log
 from ..core.errors import PluginError
 from ..services.source import sources
-from ..store import db, fields
+from ..store import db, fields, sync_state
 from ..store.mirrors import owned as mirror
+from . import mirrors
 
 # Stash's own tables. An entity's stash ids live in its own link table
 # (`performer_stash_ids` since schema 14, `tag_stash_ids` since 74), not in a
@@ -75,15 +74,6 @@ def _endpoints(payload, stash):
         return sorted(sources.boxes_from(payload, stash))
     except (ValueError, PluginError):
         return []
-
-
-def _database(stash):
-    path = stash.database_path() if stash is not None else ""
-    if not path or not os.path.exists(path):
-        raise RuntimeError(
-            "Stash database is not reachable from the plugin: {!r}".format(path)
-        )
-    return path
 
 
 def _read_links(conn, path, endpoints):
@@ -174,40 +164,51 @@ def refresh(conn, payload=None, _plugin_dir=None, stash=None):
     a table) leaves `refreshed` false for the number the tab shows, but the
     mirror — which every "missing" list is filtered through — is still
     refreshed. Before this split, one bad SELECT left both stale.
+
+    The link scan is skipped when Stash's database carries the stamp recorded
+    with the last successful refresh over the same configured sources; the
+    entity count is still read for this call. A skipped refresh answers as
+    refreshed (the mirror matches the database) with `changed` false and `at`
+    as the time it actually ran.
     """
     payload = payload if isinstance(payload, dict) else {}
-    at = db.now_ms()
+    now = db.now_ms()
     kind, box_ids = _entity_of(payload)
     if stash is None:
-        return _outcome(at, detail="no Stash connection")
+        return _outcome(now, detail="no Stash connection")
     endpoints = _endpoints(payload, stash)
     if not endpoints:
         # No source is configured: there is nothing to own and the previous
         # mirror cannot match anything either. Leave it for the next pass.
-        return _outcome(at, detail="no stash-box source is configured")
+        return _outcome(now, detail="no stash-box source is configured")
+    outcome = mirrors.refresh_gated(
+        conn,
+        stash,
+        "ownership",
+        sync_state.MIRROR_OWNED,
+        lambda path: _read_links(conn, path, endpoints),
+        lambda keys: mirror.refresh_owned(conn, keys),
+        sources=endpoints,
+    )
+    if not outcome["refreshed"]:
+        return _outcome(outcome["at"], detail=outcome["detail"])
     try:
-        path = _database(stash)
-        keys = _read_links(conn, path, endpoints)
-    except Exception as error:  # noqa: BLE001 - a read must not fail on this
-        log.warn("ownership read failed: {}".format(error))
-        return _outcome(at, detail=str(error))
-    result = mirror.refresh_owned(conn, keys)
-    changed = bool(result.get("changed"))
-    try:
-        owned_count = _count_owned(conn, path, endpoints, kind, box_ids)
+        owned_count = _count_owned(
+            conn, outcome["path"], endpoints, kind, box_ids
+        )
     except Exception as error:  # noqa: BLE001 - the mirror stands regardless
         log.warn("owned count failed: {}".format(error))
         return {
-            **_outcome(at, detail=str(error)),
-            "count": int(result.get("count") or 0),
-            "changed": changed,
+            **_outcome(outcome["at"], detail=str(error)),
+            "count": outcome["count"],
+            "changed": outcome["changed"],
         }
     return {
         "refreshed": True,
-        "changed": changed,
-        "count": int(result.get("count") or 0),
+        "changed": outcome["changed"],
+        "count": outcome["count"],
         "detail": "",
-        "at": at,
+        "at": outcome["at"],
         "owned_count": owned_count,
     }
 

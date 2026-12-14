@@ -7,6 +7,7 @@ same stored rows; this is the one translation from a payload to clauses.
 import datetime
 
 from .. import criteria as criteria_filter
+from ..sql import in_clause
 
 
 def _today():
@@ -27,12 +28,9 @@ def _where(payload):
     scene_ids = payload.get("scene_ids")
     if isinstance(scene_ids, list):
         ids = [str(item).strip() for item in scene_ids if str(item).strip()]
-        if ids:
-            marks = ",".join("?" for _ in ids)
-            clauses.append("s.box_scene_id IN ({})".format(marks))
-            params.extend(ids)
-        else:
-            clauses.append("0")
+        clause, args = in_clause("s.box_scene_id", ids)
+        clauses.append(clause)
+        params.extend(args)
     performer = payload.get("performer")
     if isinstance(performer, str) and performer:
         clauses.append(
@@ -59,15 +57,15 @@ def _where(payload):
         ]
         target = str(payload.get("performer") or "").strip().lower()
         if co and target:
-            marks = ",".join("?" for _ in co)
+            clause, args = in_clause("spc.box_performer_id", co)
             clauses.append(
                 "EXISTS (SELECT 1 FROM scene_performers spc"
                 " WHERE spc.endpoint=s.endpoint"
                 " AND spc.box_scene_id=s.box_scene_id"
-                " AND spc.box_performer_id IN ({})"
-                " AND spc.box_performer_id <> ?)".format(marks)
+                " AND {clause}"
+                " AND spc.box_performer_id <> ?)".format(clause=clause)
             )
-            params.extend([*co, target])
+            params.extend([*args, target])
         else:
             # No followed performer can co-star: the list is empty, not the
             # whole filmography.
@@ -134,27 +132,27 @@ def _where(payload):
             if str(item).strip()
         ]
         if performers:
-            marks = ",".join("?" for _ in performers)
+            clause, extra = in_clause("sp.box_performer_id", performers)
             parts.append(
                 "EXISTS (SELECT 1 FROM scene_performers sp"
                 " WHERE sp.endpoint=s.endpoint"
                 " AND sp.box_scene_id=s.box_scene_id"
-                " AND sp.box_performer_id IN ({}) )".format(marks)
+                " AND {clause} )".format(clause=clause)
             )
-            args.extend(performers)
+            args.extend(extra)
         if studios:
-            marks = ",".join("?" for _ in studios)
-            parts.append("s.studio_id IN ({})".format(marks))
-            args.extend(studios)
+            clause, extra = in_clause("s.studio_id", studios)
+            parts.append(clause)
+            args.extend(extra)
         if tags:
-            marks = ",".join("?" for _ in tags)
+            clause, extra = in_clause("st.box_tag_id", tags)
             parts.append(
                 "EXISTS (SELECT 1 FROM scene_tags st"
                 " WHERE st.endpoint=s.endpoint"
                 " AND st.box_scene_id=s.box_scene_id"
-                " AND st.box_tag_id IN ({}) )".format(marks)
+                " AND {clause} )".format(clause=clause)
             )
-            args.extend(tags)
+            args.extend(extra)
         clauses.append("(" + " OR ".join(parts) + ")" if parts else "0")
         params.extend(args)
     since = payload.get("since")

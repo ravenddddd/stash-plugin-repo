@@ -13,6 +13,7 @@ retries.
 """
 
 import contextlib
+import os
 import urllib.parse
 
 # Attached under a name of our own so a call site cannot collide with `main`.
@@ -30,6 +31,36 @@ def attach_uri(path):
     """
     escaped = urllib.parse.quote(str(path).replace("\\", "/"), safe="/:")
     return "file:{}?mode=ro".format(escaped)
+
+
+def stamp_of(path):
+    """A cheap fingerprint of Stash's database and its WAL as they are now.
+
+    `mtime_ns` and `size` notice any write; the header bytes cover a
+    same-size commit within one filesystem timestamp tick — the database
+    change counter (bytes 24-28) in rollback-journal mode, the WAL's header
+    salts (bytes 16-24) when the WAL restarts. The WAL is read because in WAL
+    mode a commit goes there and the main file moves only on checkpoint. An
+    unreadable file is recorded as None; the caller decides whether a missing
+    main file is an error.
+    """
+    out = []
+    for suffix in ("", "-wal"):
+        file = path + suffix
+        try:
+            info = os.stat(file)
+        except OSError:
+            out.append(None)
+            continue
+        head = b""
+        try:
+            with open(file, "rb") as handle:
+                head = handle.read(32)
+        except OSError:
+            pass
+        header = head[24:28] if not suffix else head[16:24]
+        out.append([info.st_mtime_ns, info.st_size, header.hex()])
+    return out
 
 
 @contextlib.contextmanager

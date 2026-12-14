@@ -172,12 +172,6 @@ def ensure(conn, endpoint, box, now=None, timeout=box_service.DEFAULT_TIMEOUT,
     return source_caps.get(conn, endpoint)
 
 
-def is_usable(conn, endpoint, box, now=None, timeout=box_service.DEFAULT_TIMEOUT):
-    """Whether this endpoint may receive a data request now."""
-    row = ensure(conn, endpoint, box, now=now, timeout=timeout)
-    return row is not None and row["status"] == SUPPORTED
-
-
 def unavailable_detail(row, fallback="source is unavailable"):
     """The sentence a read path can show when the gate is closed."""
     return str((row or {}).get("detail") or "").strip() or fallback

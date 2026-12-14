@@ -65,10 +65,14 @@ PARAMS = {
     "whisparr.noProfile": (),
     "whisparr.profileUnknown": ("id",),
     "whisparr.noRootFolder": (),
-    "whisparr.rootFolderUnknown": ("path",),
-    "whisparr.mappingMissing": (),
-    "whisparr.mappingMissingPath": ("path",),
-    "whisparr.mappingNotLibrary": ("path",),
+    "whisparr.rootFolderUnknown": ("root", "path"),
+    "whisparr.mappingMissing": ("root",),
+    "whisparr.mappingMissingPath": ("root", "path"),
+    "whisparr.mappingNotLibrary": ("root", "path"),
+    "whisparr.mappingNoWrite": ("root", "path"),
+    "whisparr.mappingNotVisible": ("root", "path"),
+    "whisparr.mappingProbeFailed": ("root", "path"),
+    "whisparr.mappingRootMissing": ("path",),
     "whisparr.sceneMissing": (),
     "whisparr.notStashdb": (),
     "whisparr.movieMissing": (),
@@ -92,6 +96,9 @@ PARAMS = {
     # failed.
     "box.sceneNotFound": (),
     "box.sceneNotStored": (),
+    # A page whose rows the catalog could not store: a stream read stops and
+    # keeps its cursor instead of moving past them.
+    "catalog.pageNotStored": (),
     # The backup dialog's target.
     "backup.noConnection": (),
     "backup.noDirectory": (),
@@ -100,12 +107,18 @@ PARAMS = {
     "backup.notOurDatabase": (),
     "backup.schemaTooNew": ("version", "supported"),
     "backup.integrity": (),
-    "backup.taskRunning": ("task",),
-    "backup.queueUnreadable": (),
     "backup.migrationFailed": (),
-    "backup.workerRunning": ("worker",),
     "backup.snapshotFailed": (),
     # Shared.
+    # A database-wide operation (restore, VACUUM, a destructive clear) is
+    # running: every other plugin call is refused until it finishes.
+    "common.databaseBusy": (),
+    # A crawl that writes the database is running.
+    "common.taskRunning": ("task",),
+    "common.timedOut": (),
+    "common.queueUnreadable": (),
+    # A resident worker did not stop for a database-wide operation.
+    "common.workerRunning": ("worker",),
     "common.unreachable": ("host",),
     "common.httpStatus": ("status",),
     # The four API-key tests say the same thing; only the hint is service-specific.
@@ -119,6 +132,7 @@ PARAMS = {
     # A missing setting: a bare URL, or a named service's URL.
     "common.missingConfig": ("product",),
     "common.schemaTooNew": ("version", "supported"),
+    "common.schemaIncomplete": ("version", "supported"),
     "common.titled": ("host", "title"),
     "common.reachable": ("host",),
 }

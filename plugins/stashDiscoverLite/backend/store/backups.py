@@ -3,8 +3,9 @@
 The settings page downloads a copy of the plugin's SQLite file and asks for it
 to be deleted as soon as the browser has started reading it. The files live in
 `assets/` because that is the one directory Stash serves to a browser; the
-name carries a random token so nothing can guess it, and `sweep` removes what a
-closed tab or a dead browser left behind.
+name carries a random token so nothing can guess it. `sweep` removes what a
+closed tab or a dead browser left behind, and is run by the backup operations
+and by either resident worker so cleanup does not depend on the media tick.
 """
 
 import os
@@ -20,8 +21,12 @@ TOKEN_CHARS = 32
 SWEEP_MS = 10 * 60 * 1000
 
 
+def _dir(plugin_dir):
+    return os.path.join(plugin_dir, "assets")
+
+
 def root(plugin_dir):
-    path = os.path.join(plugin_dir, "assets")
+    path = _dir(plugin_dir)
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -44,7 +49,9 @@ def path_for(plugin_dir, token):
 def sweep(plugin_dir, max_age_ms=SWEEP_MS, now_ms=None):
     """Delete snapshots older than `max_age_ms`; returns how many went."""
     now = int(time.time() * 1000) if now_ms is None else now_ms
-    directory = root(plugin_dir)
+    # Not `root()`: a sweep must not create `assets/`, or an uninstalled
+    # plugin directory would be brought back by a worker still exiting.
+    directory = _dir(plugin_dir)
     try:
         names = os.listdir(directory)
     except OSError:

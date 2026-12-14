@@ -7,7 +7,8 @@ source; these functions only read what a crawl already wrote.
 import json
 
 from .. import criteria as criteria_filter
-from .. import fields, search, shuffle
+from .. import db, fields, search, shuffle
+from ..sql import in_clause
 from . import filters, projection
 from .constants import BATCH
 
@@ -66,28 +67,29 @@ def count_entity(conn, endpoint, kind, target_ids):
     ]
     if not ids:
         return 0
-    marks = ",".join("?" for _ in ids)
     if kind == "performer":
+        match, args = in_clause("sp.box_performer_id", ids)
         clause = (
             "EXISTS (SELECT 1 FROM scene_performers sp"
             " WHERE sp.endpoint = s.endpoint"
             " AND sp.box_scene_id = s.box_scene_id"
-            " AND sp.box_performer_id IN (" + marks + "))"
+            " AND {match})".format(match=match)
         )
     elif kind == "studio":
-        clause = "s.studio_id IN (" + marks + ")"
+        clause, args = in_clause("s.studio_id", ids)
     elif kind == "tag":
+        match, args = in_clause("st.box_tag_id", ids)
         clause = (
             "EXISTS (SELECT 1 FROM scene_tags st"
             " WHERE st.endpoint = s.endpoint"
             " AND st.box_scene_id = s.box_scene_id"
-            " AND st.box_tag_id IN (" + marks + "))"
+            " AND {match})".format(match=match)
         )
     else:
         return 0
     row = conn.execute(
         "SELECT COUNT(*) FROM scenes s WHERE s.endpoint = ? AND " + clause,
-        [str(endpoint or "").strip().lower()] + ids,
+        [str(endpoint or "").strip().lower(), *args],
     ).fetchone()
     return int(row[0] if row else 0)
 
@@ -97,13 +99,32 @@ def count_existing(conn, endpoint, scene_ids):
     ids = [str(item) for item in scene_ids or [] if str(item or "").strip()]
     if not ids:
         return 0
-    marks = ",".join("?" for _ in ids)
+    clause, args = in_clause("box_scene_id", ids)
     row = conn.execute(
-        "SELECT COUNT(*) FROM scenes WHERE endpoint = ?"
-        " AND box_scene_id IN ({})".format(marks),
-        [str(endpoint or "").strip().lower()] + ids,
+        "SELECT COUNT(*) FROM scenes WHERE endpoint = ? AND " + clause,
+        [str(endpoint or "").strip().lower(), *args],
     ).fetchone()
     return int(row[0] if row else 0)
+
+
+def _rows_for_pairs(conn, pairs):
+    """The `_SELECT` rows for `(endpoint, id)` pairs, keyed by pair.
+
+    Queried `BATCH` pairs at a time: one statement can bind only so many
+    variables, and a shuffled read may name every filtered key.
+    """
+    found = {}
+    for start in range(0, len(pairs), BATCH):
+        chunk = pairs[start:start + BATCH]
+        conditions = " OR ".join(
+            "(s.endpoint=? AND s.box_scene_id=?)" for _ in chunk
+        )
+        params = [value for row in chunk for value in row]
+        for row in conn.execute(
+            projection._SELECT + " WHERE " + conditions, params
+        ):
+            found[(row["endpoint"], row["box_scene_id"])] = row
+    return found
 
 
 def _shuffled_rows(
@@ -128,25 +149,22 @@ def _shuffled_rows(
         args.append(max(0, int(window)))
     keys = [(row[0], row[1]) for row in conn.execute(sql, args)]
     keys = shuffle.order_keys(keys, seed, direction == "DESC")
-    page = keys if limit is None else keys[offset:offset + limit]
+    page = (
+        keys[offset:] if limit is None else keys[offset:offset + limit]
+    )
     if not page:
         return []
-    placeholders = ", ".join(["(?, ?)"] * len(page))
-    args = [value for pair in page for value in pair]
-    found = {}
-    for row in conn.execute(
-        projection._SELECT
-        + " WHERE (s.endpoint, s.box_scene_id) IN (VALUES "
-        + placeholders
-        + ")",
-        args,
-    ):
-        found[(row["endpoint"], row["box_scene_id"])] = row
+    found = _rows_for_pairs(conn, page)
     return [found[key] for key in page if key in found]
 
 
 def scenes(conn, payload, plugin_dir=None):
     """The local read every view shares: one card per row, newest first."""
+    with db.read_snapshot(conn):
+        return _scenes(conn, payload, plugin_dir)
+
+
+def _scenes(conn, payload, plugin_dir=None):
     clauses, params = filters._where(payload)
     # The free-text search: every term must match one of the catalog's text
     # fields or an entity it carries (see `search.clause`).
@@ -324,12 +342,10 @@ def scenes(conn, payload, plugin_dir=None):
         ).fetchall()
     else:
         sql = projection._SELECT + join + where + order
-        if page_limit is None:
-            rows = conn.execute(sql, params).fetchall()
-        else:
-            rows = conn.execute(
-                sql + " LIMIT ? OFFSET ?", params + [page_limit, offset]
-            ).fetchall()
+        rows = conn.execute(
+            sql + " LIMIT ? OFFSET ?",
+            params + [-1 if page_limit is None else page_limit, offset],
+        ).fetchall()
 
     # How many rows the ignore filter took out of this view. It is a count,
     # not a list: the UI says "N hidden" and offers the toggle.
@@ -345,7 +361,7 @@ def scenes(conn, payload, plugin_dir=None):
         "scenes": states(
             conn,
             projection._verify_images(
-                conn, plugin_dir, projection._list_rows(conn, rows)
+                plugin_dir, projection._list_rows(conn, rows)
             ),
         ),
     }
@@ -357,6 +373,11 @@ def scene(conn, payload, plugin_dir=None):
     The row carries its ownership state, the way a list row does: the dialog
     re-reads this row on refresh and must not lose the library's cover.
     """
+    with db.read_snapshot(conn):
+        return _scene(conn, payload, plugin_dir)
+
+
+def _scene(conn, payload, plugin_dir=None):
     endpoint = fields.part(payload, "endpoint")
     scene_id = fields.text(payload, "scene_id").strip()
     row = conn.execute(
@@ -366,7 +387,7 @@ def scene(conn, payload, plugin_dir=None):
     if not row:
         return {"scene": None}
     detail = projection._verify_images(
-        conn, plugin_dir, projection._scene_rows(conn, [row])
+        plugin_dir, projection._scene_rows(conn, [row])
     )[0]
     states(conn, [detail])
     return {"scene": detail}
@@ -374,6 +395,11 @@ def scene(conn, payload, plugin_dir=None):
 
 def card(conn, endpoint, scene_id, plugin_dir=None):
     """The list projection for one stored row, or None."""
+    with db.read_snapshot(conn):
+        return _card(conn, endpoint, scene_id, plugin_dir)
+
+
+def _card(conn, endpoint, scene_id, plugin_dir=None):
     endpoint = (endpoint or "").strip().lower()
     scene_id = (scene_id or "").strip()
     row = conn.execute(
@@ -382,7 +408,7 @@ def card(conn, endpoint, scene_id, plugin_dir=None):
     ).fetchone()
     return (
         projection._verify_images(
-            conn, plugin_dir, projection._list_rows(conn, [row])
+            plugin_dir, projection._list_rows(conn, [row])
         )[0]
         if row
         else None
@@ -391,18 +417,15 @@ def card(conn, endpoint, scene_id, plugin_dir=None):
 
 def cards_for(conn, pairs, plugin_dir=None):
     """The card projection for `(endpoint, id)` pairs, keyed by pair."""
-    found = {}
-    for start in range(0, len(pairs), BATCH):
-        chunk = pairs[start:start + BATCH]
-        conditions = " OR ".join(
-            "(s.endpoint=? AND s.box_scene_id=?)" for _ in chunk
-        )
-        params = [value for row in chunk for value in row]
-        for row in conn.execute(projection._SELECT + " WHERE " + conditions, params):
-            found[(row["endpoint"], row["box_scene_id"])] = row
+    with db.read_snapshot(conn):
+        return _cards_for(conn, pairs, plugin_dir)
+
+
+def _cards_for(conn, pairs, plugin_dir=None):
+    found = _rows_for_pairs(conn, pairs)
     rows = [found[pair] for pair in pairs if pair in found]
     cards = projection._verify_images(
-        conn, plugin_dir, projection._list_rows(conn, rows)
+        plugin_dir, projection._list_rows(conn, rows)
     )
     return {
         (row["endpoint"], row["box_scene_id"]): card
@@ -468,12 +491,16 @@ def cached_performers(conn, payload, plugin_dir=None):
         limit = None
     else:
         limit = min(limit, 5000)
+    # The scene_performers PK and the unique bp/image_files rows make each
+    # joined link one row, so COUNT(*) is the scene count and grouping by the
+    # performer id keeps every selected column deterministic; SQLite can use
+    # the covering link index without temp GROUP BY/count(DISTINCT) trees.
     sql = (
         "SELECT sp.box_performer_id, COALESCE(bp.name, ''),"
         " COALESCE(bp.image, ''), COALESCE(bp.gender, ''),"
         " COALESCE(bp.birth_date, ''), COALESCE(bp.country, ''),"
         " COALESCE(f.rel_path, ''),"
-        " COUNT(DISTINCT sp.box_scene_id) AS scene_count,"
+        " COUNT(*) AS scene_count,"
         " MAX(s.release_date),"
         " COALESCE(bp.aliases_json, '[]')"
         " FROM scenes s"
@@ -485,8 +512,7 @@ def cached_performers(conn, payload, plugin_dir=None):
         "  AND bp.box_performer_id = sp.box_performer_id"
         " LEFT JOIN image_files f ON f.source_url = bp.image"
         + where
-        + " GROUP BY sp.box_performer_id, bp.name, bp.image, bp.gender,"
-        " bp.birth_date, bp.country, f.rel_path, bp.aliases_json"
+        + " GROUP BY sp.box_performer_id"
         " ORDER BY scene_count DESC, bp.name COLLATE NOCASE ASC"
     )
     if limit is None:
@@ -521,4 +547,4 @@ def cached_performers(conn, payload, plugin_dir=None):
         }
         for row in rows
     ]
-    return projection.verify_performer_images(conn, plugin_dir, performers)
+    return projection.verify_performer_images(plugin_dir, performers)

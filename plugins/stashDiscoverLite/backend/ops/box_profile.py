@@ -21,7 +21,7 @@ def _full_profile(kind, conn, payload, stash, load, save, fetch):
     why — a source failure is not a page failure.
     """
     endpoint = fields.part(payload, "endpoint")
-    entity_id = fields.text(payload, kind + "_id").strip()
+    entity_id = fields.entity_key(fields.text(payload, kind + "_id"))
     force = payload.get("force") is True
 
     stored = load(conn, endpoint, entity_id)

@@ -16,6 +16,21 @@ state), not in this payload.
 import datetime
 import re
 
+from ..core import regex, values
+
+
+def _regex_match(texts, target, modifier):
+    """A regex criterion over one or more texts; an unusable pattern passes."""
+    for text in texts:
+        matched = regex.search(target, text)
+        if matched is None:
+            # An unusable pattern is not a filter; let the row through rather
+            # than emptying the list on a typo.
+            return True
+        if matched:
+            return modifier == "MATCHES_REGEX"
+    return modifier == "NOT_MATCHES_REGEX"
+
 
 def _text(value, entry):
     modifier = str(entry.get("modifier") or "EQUALS").upper()
@@ -35,14 +50,8 @@ def _text(value, entry):
         return target.casefold() in text.casefold()
     if modifier == "EXCLUDES":
         return target.casefold() not in text.casefold()
-    if modifier in ("MATCHES_REGEX", "NOT_MATCHES_REGEX"):
-        try:
-            matched = re.search(target, text) is not None
-        except re.error:
-            # An unusable pattern is not a filter; let the row through rather
-            # than emptying the list on a typo.
-            return True
-        return matched if modifier == "MATCHES_REGEX" else not matched
+    if modifier in regex.MODIFIERS:
+        return _regex_match([text], target, modifier)
     return True
 
 
@@ -92,9 +101,9 @@ def _year_date(value, entry):
         return value in (None, "")
     if modifier == "NOT_NULL":
         return value not in (None, "")
-    year = _year_of_value(value)
-    target = _year_of_value(entry.get("value"))
-    target2 = _year_of_value(entry.get("value2"))
+    year = values.year_of(value)
+    target = values.year_of(entry.get("value"))
+    target2 = values.year_of(entry.get("value2"))
     if year is None or target is None:
         return modifier == "NOT_EQUALS"
     if modifier == "EQUALS":
@@ -111,16 +120,6 @@ def _year_date(value, entry):
         inside = target <= year <= target2
         return inside if modifier == "BETWEEN" else not inside
     return True
-
-
-def _year_of_value(value):
-    """The first four digits of a year or fuzzy date, or None."""
-    if isinstance(value, (int, float)):
-        return int(value) if value > 0 else None
-    text = str(value or "").strip()
-    if len(text) >= 4 and text[:4].isdigit():
-        return int(text[:4])
-    return None
 
 
 def _number(value, entry):
@@ -210,7 +209,7 @@ def filter_rows(rows, criteria, works=None):
         elif name in ("birth_year", "age"):
             checks.append(
                 lambda row, n=name, e=entry: _number(
-                    _year_of(row.get("birth_date"))
+                    values.year_of(row.get("birth_date"))
                     if n == "birth_year"
                     else _age_of(row.get("birth_date")),
                     e,
@@ -299,30 +298,18 @@ def _alias(values, entry):
         return all(
             target.casefold() not in alias.casefold() for alias in aliases
         )
-    if modifier in ("MATCHES_REGEX", "NOT_MATCHES_REGEX"):
-        try:
-            matched = any(re.search(target, alias) for alias in aliases)
-        except re.error:
-            return True
-        return matched if modifier == "MATCHES_REGEX" else not matched
+    if modifier in regex.MODIFIERS:
+        return _regex_match(aliases, target, modifier)
     return True
 
 
-def _year_of(value):
-    """The birth year as a number, or 0 when the row has no usable date."""
-    text = str(value or "")
-    if len(text) < 4 or not text[:4].isdigit():
-        return 0
-    return int(text[:4])
-
-
 def _age_of(value):
-    """Whole years since the birth date, or 0 without one."""
+    """Whole years since the birth date, or None without one."""
     text = str(value or "")
     try:
         born = datetime.date.fromisoformat(text[:10])
     except ValueError:
-        return 0
+        return None
     today = datetime.date.today()
     return today.year - born.year - (
         (today.month, today.day) < (born.month, born.day)

@@ -11,6 +11,7 @@ stash-box id cannot match any row of any list.
 """
 
 from ..adapters import stash_db
+from ..store import sync_state
 from ..store.mirrors import performer_links
 from . import mirrors
 
@@ -40,6 +41,7 @@ def refresh(conn, _payload=None, plugin_dir=None, stash=None):
         conn,
         stash,
         "performer link",
+        sync_state.MIRROR_LINKS,
         lambda path: _rows(conn, path),
         lambda rows: performer_links.replace(conn, rows),
     )

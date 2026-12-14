@@ -13,19 +13,13 @@ take the pair unverified. The marker is removed on every path out.
 
 import os
 import time
-import uuid
 
 from ..core import log, values
 from ..core.errors import PluginError
-from ..services import downloader, importer
+from ..services import downloader, importer, path_marker
 
-PROBE_PREFIX = "sdl-probe-"
 LIST_ATTEMPTS = 2
 LIST_PAUSE_SECONDS = 1.0
-
-
-def _name(path):
-    return os.path.basename(str(path or "").rstrip("/\\"))
 
 
 def _failure(error, **extra):
@@ -98,19 +92,12 @@ def run(ctx):
         # No listing call to read the marker back with.
         return _failure("unsupported", **base)
 
-    marker = PROBE_PREFIX + uuid.uuid4().hex[:10] + ".txt"
-    target = os.path.join(root, marker)
     try:
-        with open(target, "w", encoding="utf-8") as handle:
-            handle.write("stashDiscoverLite path probe\n")
-    except OSError as exc:
-        return _failure("no_write", detail=str(exc)[:200], **base)
-
-    try:
-        entries = None
-        for attempt in range(LIST_ATTEMPTS):
-            try:
-                entries = downloader.with_token(
+        visible, marker, write_error = path_marker.probe(
+            root,
+            lambda: (
+                path_marker.name(item)
+                for item in downloader.with_token(
                     downloader.provider_module(provider).list_directory,
                     url,
                     username,
@@ -118,32 +105,28 @@ def run(ctx):
                     downloader_path,
                     token=key,
                 )
-                break
-            except Exception as exc:  # noqa: BLE001
-                if attempt + 1 >= LIST_ATTEMPTS:
-                    return _failure(
-                        "unreachable", detail=str(exc)[:200], **base
-                    )
-                time.sleep(LIST_PAUSE_SECONDS)
-        visible = any(_name(item) == marker for item in entries or [])
-        if not visible:
-            return _failure("not_visible", marker=marker, **base)
-        log.info(
-            "path probe: {} = {} ({})".format(
-                downloader_path, stash_path, provider
-            )
+            ),
+            attempts=LIST_ATTEMPTS,
+            pause_seconds=LIST_PAUSE_SECONDS,
+            sleep=time.sleep,
         )
-        # Visible is not the same as scannable: Stash skips paths that are not
-        # named the way a configured library is.
-        return {
-            "ok": True,
-            "tested": True,
-            "marker": marker,
-            "warning": "" if in_library else "not_in_library",
-            **base,
-        }
-    finally:
-        try:
-            os.remove(target)
-        except OSError:
-            pass
+    except Exception as exc:  # noqa: BLE001 - the answer says why
+        return _failure("unreachable", detail=str(exc)[:200], **base)
+    if write_error:
+        return _failure("no_write", detail=write_error, **base)
+    if not visible:
+        return _failure("not_visible", marker=marker, **base)
+    log.info(
+        "path probe: {} = {} ({})".format(
+            downloader_path, stash_path, provider
+        )
+    )
+    # Visible is not the same as scannable: Stash skips paths that are not
+    # named the way a configured library is.
+    return {
+        "ok": True,
+        "tested": True,
+        "marker": marker,
+        "warning": "" if in_library else "not_in_library",
+        **base,
+    }

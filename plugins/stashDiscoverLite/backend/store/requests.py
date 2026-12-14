@@ -65,7 +65,7 @@ def _connection():
         _ready = False
         return None
     try:
-        conn = db.connect(_path)
+        conn = db.connect(_path, page_cache_mb=db.SMALL_CACHE_MB)
         # The log must not wait out a long catalogue write: a lost row beats a
         # stalled request.
         conn.execute("PRAGMA busy_timeout=2000")

@@ -80,6 +80,7 @@ def extras_of(data):
 
 def load(conn, endpoint, performer_id):
     """The stored basics, the extra profile and when it was fetched."""
+    performer_id = fields.entity_key(performer_id)
     row = conn.execute(
         "SELECT box_performer_id, name, image, gender, birth_date,"
         " aliases_json, country, profile_json, profile_at"
@@ -101,7 +102,14 @@ def load(conn, endpoint, performer_id):
 
 
 def save(conn, endpoint, performer_id, data, now=None):
-    """Store one source answer: the basics and the extra fields."""
+    """Store one source answer: the basics and the extra fields.
+
+    A field present in `data` is authoritative even when empty; a field
+    absent from `data` keeps the stored value (a partial payload names only
+    the fields it has). The image comes from `data["images"]`, the source
+    detail query's shape.
+    """
+    performer_id = fields.entity_key(performer_id)
     now = db.now_ms() if now is None else now
     data = data if isinstance(data, dict) else {}
     extra = extras_of(data)
@@ -110,6 +118,11 @@ def save(conn, endpoint, performer_id, data, now=None):
     image = ""
     if isinstance(images, list) and images and isinstance(images[0], dict):
         image = str(images[0].get("url") or "")
+    name = fields.optional_text(data.get("name"), 200)
+    gender = fields.optional_text(data.get("gender"), 40)
+    birth_date = fields.optional_text(data.get("birth_date"), 20)
+    country = fields.optional_text(data.get("country"), 8)
+    aliases_json = json.dumps(aliases, ensure_ascii=False)
     with conn:
         conn.execute(
             "INSERT INTO box_performers"
@@ -117,33 +130,39 @@ def save(conn, endpoint, performer_id, data, now=None):
             " country, aliases_json, updated_at, profile_json, profile_at)"
             " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(endpoint, box_performer_id) DO UPDATE SET"
-            " name=CASE WHEN excluded.name!='' THEN excluded.name"
+            " name=CASE WHEN ? THEN excluded.name"
             "      ELSE box_performers.name END,"
-            " image=CASE WHEN excluded.image!='' THEN excluded.image"
+            " image=CASE WHEN ? THEN excluded.image"
             "      ELSE box_performers.image END,"
-            " gender=CASE WHEN excluded.gender!='' THEN excluded.gender"
+            " gender=CASE WHEN ? THEN excluded.gender"
             "      ELSE box_performers.gender END,"
-            " birth_date=CASE WHEN excluded.birth_date!=''"
-            "      THEN excluded.birth_date ELSE box_performers.birth_date END,"
-            " country=CASE WHEN excluded.country!='' THEN excluded.country"
+            " birth_date=CASE WHEN ? THEN excluded.birth_date"
+            "      ELSE box_performers.birth_date END,"
+            " country=CASE WHEN ? THEN excluded.country"
             "      ELSE box_performers.country END,"
-            " aliases_json=CASE WHEN excluded.aliases_json!='[]'"
-            "      THEN excluded.aliases_json ELSE box_performers.aliases_json END,"
+            " aliases_json=CASE WHEN ? THEN excluded.aliases_json"
+            "      ELSE box_performers.aliases_json END,"
             " updated_at=excluded.updated_at,"
             " profile_json=excluded.profile_json,"
             " profile_at=excluded.profile_at",
             (
                 endpoint,
                 performer_id,
-                fields.optional_text(data.get("name"), 200),
+                name,
                 image,
-                fields.optional_text(data.get("gender"), 40),
-                fields.optional_text(data.get("birth_date"), 20),
-                fields.optional_text(data.get("country"), 8),
-                json.dumps(aliases, ensure_ascii=False),
+                gender,
+                birth_date,
+                country,
+                aliases_json,
                 now,
                 json.dumps(extra, ensure_ascii=False) if extra else "",
                 now,
+                1 if "name" in data else 0,
+                1 if "images" in data else 0,
+                1 if "gender" in data else 0,
+                1 if "birth_date" in data else 0,
+                1 if "country" in data else 0,
+                1 if "aliases" in data else 0,
             ),
         )
     return load(conn, endpoint, performer_id)
@@ -157,6 +176,7 @@ def _studio_basics(row):
 
 def load_studio(conn, endpoint, studio_id):
     """The stored studio, with its profile merged in."""
+    studio_id = fields.entity_key(studio_id)
     row = conn.execute(
         "SELECT box_studio_id, name, image, profile_json, profile_at"
         " FROM box_studios WHERE endpoint=? AND box_studio_id=?",
@@ -201,31 +221,36 @@ def studio_extra(data):
 
 def save_studio(conn, endpoint, studio_id, data, now=None):
     """Store one source answer: the basics, the logo and the page fields."""
+    studio_id = fields.entity_key(studio_id)
     now = db.now_ms() if now is None else now
-    extra = studio_extra(data if isinstance(data, dict) else {})
+    data = data if isinstance(data, dict) else {}
+    extra = studio_extra(data)
     images = data.get("images") or []
     image = ""
     if isinstance(images, list) and images and isinstance(images[0], dict):
         image = str(images[0].get("url") or "")
+    name = fields.optional_text(data.get("name"), 200)
     with conn:
         conn.execute(
             "INSERT INTO box_studios"
             "(endpoint, box_studio_id, name, image, profile_json, profile_at)"
             " VALUES(?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(endpoint, box_studio_id) DO UPDATE SET"
-            " name=CASE WHEN excluded.name!='' THEN excluded.name"
+            " name=CASE WHEN ? THEN excluded.name"
             "      ELSE box_studios.name END,"
-            " image=CASE WHEN excluded.image!='' THEN excluded.image"
+            " image=CASE WHEN ? THEN excluded.image"
             "      ELSE box_studios.image END,"
             " profile_json=excluded.profile_json,"
             " profile_at=excluded.profile_at",
             (
                 endpoint,
                 studio_id,
-                fields.optional_text(data.get("name"), 200),
+                name,
                 image,
                 json.dumps(extra, ensure_ascii=False) if extra else "",
                 now,
+                1 if "name" in data else 0,
+                1 if "images" in data else 0,
             ),
         )
     return load_studio(conn, endpoint, studio_id)
@@ -239,6 +264,7 @@ def _tag_basics(row):
 
 def load_tag(conn, endpoint, tag_id):
     """The stored tag, with its profile merged in."""
+    tag_id = fields.entity_key(tag_id)
     row = conn.execute(
         "SELECT box_tag_id, name, profile_json, profile_at"
         " FROM box_tags WHERE endpoint=? AND box_tag_id=?",
@@ -278,25 +304,27 @@ def tag_extra(data):
 
 def save_tag(conn, endpoint, tag_id, data, now=None):
     """Store one source answer: the name and the page fields."""
+    tag_id = fields.entity_key(tag_id)
     now = db.now_ms() if now is None else now
     data = data if isinstance(data, dict) else {}
     extra = tag_extra(data)
+    name = fields.optional_text(data.get("name"), 200)
     with conn:
         conn.execute(
             "INSERT INTO box_tags"
             "(endpoint, box_tag_id, name, profile_json, profile_at)"
             " VALUES(?, ?, ?, ?, ?)"
             " ON CONFLICT(endpoint, box_tag_id) DO UPDATE SET"
-            " name=CASE WHEN excluded.name!='' THEN excluded.name"
-            "      ELSE box_tags.name END,"
+            " name=CASE WHEN ? THEN excluded.name ELSE box_tags.name END,"
             " profile_json=excluded.profile_json,"
             " profile_at=excluded.profile_at",
             (
                 endpoint,
                 tag_id,
-                fields.optional_text(data.get("name"), 200),
+                name,
                 json.dumps(extra, ensure_ascii=False) if extra else "",
                 now,
+                1 if "name" in data else 0,
             ),
         )
     return load_tag(conn, endpoint, tag_id)

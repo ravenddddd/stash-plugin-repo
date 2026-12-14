@@ -22,11 +22,77 @@ DAY_MS = 24 * 60 * 60 * 1000
 # The fetch pool both media caches use: the sources answer too slowly to
 # download a batch one at a time, and the database stays on the main thread.
 WORKERS = 4
+# The image pool's folder under `assets/`. The row paths are `cache/<sha1>.<ext>`
+# (see `images.localize`); `present_paths` is the only reader of the shape.
+IMAGE_DIR = "cache/"
+# Above this many paths one directory scan is cheaper than one stat each
+# (and a network mount makes every stat dearer); below it the whole-directory
+# read of a large cache costs more than the few stats it replaces.
+SCAN_THRESHOLD = 64
+
+
+def _directory_names(path):
+    try:
+        with os.scandir(path) as entries:
+            return {entry.name for entry in entries}
+    except OSError:
+        # An unreadable pool folder means every path is gone; the callers
+        # blank the paths and the next fetch rebuilds the cache.
+        return set()
+
+
+def present_paths(root, rel_paths, rel_dir=IMAGE_DIR):
+    """The paths whose direct child of `root/rel_dir` is really there.
+
+    A read uses this to hide a path whose file is gone without writing the
+    ledger; `images.reconcile` uses it to find the rows to delete. A small
+    page takes one stat per path, a full one a single directory scan.
+    """
+    norm_root = os.path.normpath(root)
+    folder = os.path.normpath(os.path.join(norm_root, rel_dir))
+    wanted = {
+        rel for rel in rel_paths if rel and rel.startswith(rel_dir)
+    }
+    if not wanted:
+        return set()
+    if len(wanted) <= SCAN_THRESHOLD:
+        live = set()
+        for rel_path in wanted:
+            path = asset_path_in(norm_root, rel_path)
+            if (
+                path
+                and os.path.dirname(path) == folder
+                and os.path.exists(path)
+            ):
+                live.add(rel_path)
+        return live
+    names = _directory_names(folder)
+    prefix = len(rel_dir)
+    return {
+        rel_path for rel_path in wanted if rel_path[prefix:] in names
+    }
+
+
+def asset_path_in(root, rel_path):
+    """`rel_path` resolved under `root`, or "" when it would leave it.
+
+    `rel_path` is written by this plugin, but a restored snapshot can carry
+    any string in it. A bare join would let cache cleanup unlink a file
+    outside `root`, so a path that escapes is refused here rather than
+    followed.
+    """
+    if not rel_path:
+        return ""
+    root = os.path.normpath(root)
+    path = os.path.normpath(os.path.join(root, rel_path))
+    if not path.startswith(root + os.sep):
+        return ""
+    return path
 
 
 def asset_path(plugin_dir, rel_path):
-    """Where a pool's `rel_path` lives: every pool is under assets/."""
-    return os.path.join(plugin_dir, "assets", rel_path)
+    """Where a pool's `rel_path` lives, or "" when it would escape assets/."""
+    return asset_path_in(os.path.join(plugin_dir, "assets"), rel_path)
 
 
 class Pool:
@@ -248,9 +314,10 @@ class Pool:
                 break
             if url in protected:
                 continue
-            if rel_path:
+            path = asset_path(plugin_dir, rel_path)
+            if path:
                 try:
-                    os.remove(asset_path(plugin_dir, rel_path))
+                    os.remove(path)
                 except OSError:
                     pass
             conn.execute(
@@ -392,9 +459,10 @@ class Pool:
             "SELECT rel_path FROM {table}".format(table=self.table)
         ).fetchall()
         for (rel_path,) in rows:
-            if rel_path and plugin_dir:
+            path = asset_path(plugin_dir, rel_path) if plugin_dir else ""
+            if path:
                 try:
-                    os.remove(asset_path(plugin_dir, rel_path))
+                    os.remove(path)
                 except OSError:
                     pass
         conn.execute("DELETE FROM {table}".format(table=self.table))

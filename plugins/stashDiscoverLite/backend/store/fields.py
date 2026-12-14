@@ -63,7 +63,7 @@ def string_list(value, take):
     return out
 
 
-def url_list(value, take):
+def url_list(value, take=None):
     """Scene URLs as [{url, site, icon, category, category_order}].
 
     The box supplies site {name, icon, category {name, sort_order}}; rows
@@ -109,18 +109,18 @@ def url_list(value, take):
     return out
 
 
-def tag_list(value, take):
+def tag_list(value):
     """stash-box tags as [{"id", "name"}] (strings accepted for old rows)."""
     out = []
     if not isinstance(value, list):
         return out
-    for item in value[:take]:
+    for item in value:
         if isinstance(item, dict):
             tag_id = item.get("id")
             name = item.get("name")
             if tag_id or name:
                 out.append(
-                    {"id": "" if tag_id is None else str(tag_id),
+                    {"id": "" if tag_id is None else entity_key(tag_id),
                      "name": "" if name is None else str(name)}
                 )
         elif isinstance(item, str) and item:
@@ -134,6 +134,11 @@ def id_text(value, what="id"):
     if not isinstance(value, str) or not value:
         raise ValueError("{} must be a non-empty string".format(what))
     return value
+
+
+def entity_key(value):
+    """An entity id as the store keys it: stringified, stripped, lowercased."""
+    return str(value or "").strip().lower()
 
 
 def stash_key(endpoint, scene_id):

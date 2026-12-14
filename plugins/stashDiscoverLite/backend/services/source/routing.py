@@ -11,6 +11,7 @@ job would deadlock — the nested job can never start.
 """
 
 import json
+import sqlite3
 import time
 import uuid
 
@@ -25,6 +26,19 @@ POLL_SECONDS = 1.0
 FINISHED_GRACE_READS = 3
 
 _router = None
+
+
+def _is_busy(error):
+    """Whether a SQLite failure is lock contention, not a broken store.
+
+    The extended error name is exposed by the interpreter; a hand-built error
+    (as in tests) has none, so its message is the fallback.
+    """
+    name = str(getattr(error, "sqlite_errorname", "") or "")
+    if name:
+        return name.startswith(("SQLITE_BUSY", "SQLITE_LOCKED"))
+    text = str(error).lower()
+    return "locked" in text or "busy" in text
 
 
 def configure(stash, plugin_dir, in_task):
@@ -86,14 +100,16 @@ def fetch(box, query_text, variables=None, timeout=None, op="graphql",
     from . import client as box_service
 
     router = _router
-    conn = db.connect(db.db_path(str(router["plugin_dir"])))
+    conn = None
     try:
+        conn = db.connect(
+            db.db_path(str(router["plugin_dir"])),
+            page_cache_mb=db.SMALL_CACHE_MB,
+        )
         # The pacer row is not user data: losing a reservation to a power cut
-        # only means one request fires early. NORMAL keeps its commit off the
-        # fsync path, and the short busy timeout keeps a page read from
-        # waiting behind a long catalog write.
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=2000")
+        # only means one request fires early (the connection already runs
+        # NORMAL, set by db.connect). Its normal busy timeout lets a read
+        # wait out a long writer instead of failing after two seconds.
         _pace(box, conn, box_service)
         endpoint = str(box.get("endpoint") or "").strip()
         request_id = uuid.uuid4().hex
@@ -125,7 +141,12 @@ def fetch(box, query_text, variables=None, timeout=None, op="graphql",
         while True:
             answer = task_results.get(conn, request_id)
             if answer is not None:
-                task_results.delete(conn, request_id)
+                try:
+                    task_results.delete(conn, request_id)
+                except sqlite3.OperationalError as error:
+                    if not _is_busy(error):
+                        raise
+                    # The answer is in hand; an undeleted row is pruned later.
                 error = answer.get("error")
                 if error:
                     raise box_service.BoxError(
@@ -157,5 +178,12 @@ def fetch(box, query_text, variables=None, timeout=None, op="graphql",
                     "job", "request task disappeared"
                 )
             time.sleep(POLL_SECONDS)
+    except sqlite3.OperationalError as error:
+        if not _is_busy(error):
+            raise
+        raise box_service.BoxError(
+            "busy", "the plugin database is busy: {}".format(error)
+        ) from error
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()

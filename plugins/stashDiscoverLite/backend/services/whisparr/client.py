@@ -16,6 +16,7 @@ import urllib.parse
 from ...adapters import net
 from ...core import settings as settings_service
 from ...core.errors import PluginError
+from .. import path_marker
 
 API_ROOT = "/api/v3"
 DEFAULT_TIMEOUT = 8
@@ -121,6 +122,50 @@ def quality_profiles(cfg, timeout=DEFAULT_TIMEOUT):
 
 def root_folders(cfg, timeout=DEFAULT_TIMEOUT):
     return _list(cfg, "/rootfolder", timeout=timeout)
+
+
+def _entry_names(payload):
+    """Every name or path basename in a Whisparr filesystem listing.
+
+    Whisparr/Radarr have answered with a flat list of entries and with a
+    `{directories, files}` object; collecting both keeps the probe tolerant of
+    that shape difference.
+    """
+    names = set()
+
+    def visit(value):
+        if isinstance(value, list):
+            for item in value:
+                visit(item)
+        elif isinstance(value, dict):
+            for key in ("directories", "files", "items", "entries"):
+                if key in value:
+                    visit(value[key])
+            text = value.get("name")
+            if not isinstance(text, str):
+                text = value.get("path")
+            if isinstance(text, str) and text:
+                names.add(path_marker.name(text))
+        elif isinstance(value, str) and value:
+            names.add(path_marker.name(value))
+
+    visit(payload)
+    return names
+
+
+def filesystem_names(cfg, path, timeout=DEFAULT_TIMEOUT):
+    """The entry names Whisparr lists under `path`, files included."""
+    query = urllib.parse.urlencode(
+        {
+            "path": str(path or ""),
+            "includeFiles": "true",
+            "allowFoldersWithoutTrailingSlashes": "true",
+        }
+    )
+    data = call(cfg, "GET", "/filesystem?" + query, timeout=timeout)
+    if not isinstance(data, (list, dict)):
+        raise PluginError("whisparr.badResponse", status=200)
+    return _entry_names(data)
 
 
 def tags(cfg, timeout=DEFAULT_TIMEOUT):

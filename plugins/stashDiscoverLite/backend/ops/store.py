@@ -56,21 +56,15 @@ def catalog_scenes(conn, payload, plugin_dir=None, stash=None):
     `subscribed_only` narrows the read to the entities the reader follows; the
     ids come from Stash, not from the page.
     """
-    from ..store import criteria as criteria_filter
-    from . import entities, owned
+    from . import mirrors
 
     # A quick read is the page's first paint: it answers from the rows the
     # store already holds and skips the mirrors the normal read refreshes,
-    # so one SELECT is all the reader waits for.
+    # so one SELECT plus the cache liveness check is all the reader waits for.
     quick = payload.get("quick") is True
-    owned_state = None
-    if not quick and (
-        payload.get("missing_only") is True
-        or payload.get("include_owned") is True
-        or criteria_filter.owned_requested(payload.get("criteria"))
-    ):
-        owned_state = owned.refresh(conn, payload, plugin_dir, stash=stash)
-        entities.refresh(conn, payload, plugin_dir, stash=stash)
+    owned_state = mirrors.refresh_read(
+        conn, payload, plugin_dir, stash=stash, quick=quick
+    )
     if payload.get("subscribed_only") is True:
         performers, studios, tags = _subscribed_ids(payload, stash)
         payload = dict(
@@ -257,56 +251,6 @@ def sync_status(conn, payload, _plugin_dir=None, stash=None):
     }
 
 
-def _clear_media_files(plugin_dir):
-    """Remove the files behind the three cache ledgers; returns their counts.
-
-    The ledgers are dropped with the tables; without this their files would
-    stay under `assets/cache/` with nothing naming them.
-    """
-    import os
-
-    from ..services import images as image_service
-
-    root = os.path.join(image_service.asset_root(plugin_dir), "cache")
-    removed = {"images": 0, "shots": 0, "trailers": 0}
-    for key, sub in (("images", ""), ("shots", "shots"), ("trailers", "trailers")):
-        folder = os.path.join(root, sub) if sub else root
-        try:
-            entries = os.listdir(folder)
-        except OSError:
-            continue
-        for entry in entries:
-            path = os.path.join(folder, entry)
-            if not os.path.isfile(path):
-                continue
-            try:
-                os.remove(path)
-                removed[key] += 1
-            except OSError:
-                pass
-    return removed
-
-
-def debug_reset(conn, payload, plugin_dir=None):
-    """Drop every business table and recreate the schema.
-
-    There is no UI for this: the catalog is a cache, and "clear it" is a
-    debugging action, not a product one. The tables include the request log
-    (`box_requests`/`request_results`), so those records go with the reset.
-    `images: true` also removes the cached media files behind the image, shot
-    and trailer ledgers, not just the rows.
-    """
-    from ..store import schema
-
-    payload = payload if isinstance(payload, dict) else {}
-    drop_files = payload.get("images") is True
-    schema.reset(conn)
-    removed = {"images": 0, "shots": 0, "trailers": 0}
-    if drop_files and plugin_dir:
-        removed = _clear_media_files(plugin_dir)
-    return {"ok": True, "version": schema.SCHEMA_VERSION, **removed}
-
-
 # Op -> (module, attribute, needs). `None` as the module means "defined in
 # this file"; `needs` is empty for an op that reads only the store. Resolved on
 # the call, not at import: a process answers one op, and importing every store
@@ -345,7 +289,6 @@ OPS = {
     "scrapers.check": ("backend.ops.scrapers", "check_rules", {STASH, SCRAPERS}),
     "trailer.ensure": ("backend.store.cache.trailers", "ensure", {STASH, SCRAPERS}),
     "entities.list": ("backend.ops.entities", "list_states", {STASH}),
-    "entities.excluded": ("backend.ops.entities", "excluded", frozenset()),
     "entity.import": ("backend.services.importer", "import_entity", {STASH, SCRAPERS}),
     "image.ensure": ("backend.store.cache.images", "ensure", {SCRAPERS}),
     "box.refresh_scene": ("backend.ops.box_scene", "refresh_scene", {STASH, SCRAPERS}),
@@ -363,9 +306,8 @@ OPS = {
     # The settings page's database section: what the file holds, and the
     # operations on it (see ops/maintenance.py).
     "db.stats": ("backend.ops.maintenance", "stats", frozenset()),
-    "db.maintenance": ("backend.ops.maintenance", "maintenance", frozenset()),
-    "db.clear": ("backend.ops.maintenance", "clear", frozenset()),
-    "debug.reset": (None, "debug_reset", frozenset()),
+    "db.maintenance": ("backend.ops.maintenance", "maintenance", {STASH}),
+    "db.clear": ("backend.ops.maintenance", "clear", {STASH}),
 }
 
 
@@ -390,6 +332,7 @@ def run(op, payload, plugin_dir, stash=None):
     needs = (OPS.get(op) or (None, None, frozenset()))[2]
 
     conn = db.connect(db.db_path(plugin_dir))
+    changes = conn.total_changes
     try:
         schema.ensure_schema(conn)
         if handler is None:
@@ -404,4 +347,10 @@ def run(op, payload, plugin_dir, stash=None):
             return handler(conn, payload, plugin_dir, stash=stash)
         return handler(conn, payload, plugin_dir)
     finally:
+        # One planner-statistics check per writing op, not one per page.
+        if conn.total_changes > changes:
+            try:
+                conn.execute("PRAGMA optimize")
+            except Exception:  # noqa: BLE001 - maintenance, not the op
+                pass
         conn.close()

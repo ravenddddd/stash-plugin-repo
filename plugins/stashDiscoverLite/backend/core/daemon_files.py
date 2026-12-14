@@ -10,6 +10,15 @@ dead worker's files when it stops or notices none is running. They live in
 ROLE_SYNC = "sync"
 ROLE_MEDIA = "media"
 
+# How often a worker asks Stash whether it is still wanted, and how often it
+# beats its liveness heartbeat (independent of the work tick).
+PROBE_SECONDS = 60
+HEARTBEAT_SECONDS = 30
+HEARTBEATS = {
+    ROLE_SYNC: "heartbeat:sync",
+    ROLE_MEDIA: "heartbeat:media",
+}
+
 # One set per role. The legacy single process used `sync-daemon.*`; the names
 # changed with the split so its pid file is never read as either role's.
 NAMES = {

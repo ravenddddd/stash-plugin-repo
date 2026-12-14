@@ -9,7 +9,7 @@
 # route, so both can be installed without sharing any state.
 name: stashDiscoverLite
 description: Finds scenes on your stash-box sources that your library doesn't own yet. Subscribe to performers, studios and tags, browse each scene's full box record, search indexers, and hand a result to a downloader or Whisparr, with everything stored on the Stash host. A fork of k6cc's stashDiscover.
-version: 1.0.0
+version: 1.0.1
 url: https://github.com/ravenddddd/stashDiscoverLite
 errLog: info
 

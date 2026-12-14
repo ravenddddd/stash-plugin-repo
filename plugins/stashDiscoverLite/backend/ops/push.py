@@ -78,7 +78,9 @@ def run(ctx):
 
     conn = None
     if scene_key:
-        conn = db.connect(db.db_path(ctx.plugin_dir))
+        conn = db.connect(
+            db.db_path(ctx.plugin_dir), page_cache_mb=db.SMALL_CACHE_MB
+        )
         try:
             schema.ensure_schema(conn)
             locked = downloads.active(conn, scene_key)

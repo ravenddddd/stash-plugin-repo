@@ -18,9 +18,10 @@ import urllib.parse
 
 from ..core import log
 from ..core import settings as settings_service
+from ..core import values as core_values
 from ..core.errors import PluginError
 from ..core.messages import message
-from ..services import downloads_poll, importer
+from ..services import downloads_poll, importer, path_marker
 from ..services.whisparr import client as whisparr_service
 from ..store import db, downloads, fields, schema
 from ..store.mirrors import owned as owned_mirror
@@ -182,31 +183,83 @@ def test(ctx):
         result["detail"] = message("whisparr.noRootFolder")
         return result
     root_paths = {entry["path"] for entry in result["root_folders"]}
+    problems = []
+    probeable = []
+
+    def problem(code, **params):
+        problems.append(message(code, **params))
+
+    def fail_problems(hint=None):
+        result["detail"] = problems
+        if hint is not None:
+            result["hint"] = hint
+        return result
+
     for entry in values["roots"]:
         mapping = _mapping(ctx, entry["stash_path"])
-        result["mappings"].append({"root": entry["root"], **mapping})
+        row = {"root": entry["root"], **mapping}
+        result["mappings"].append(row)
         if not entry["root"]:
-            result["detail"] = message("whisparr.noRootFolder")
-            return result
-        if entry["root"] not in root_paths:
-            result["detail"] = message(
-                "whisparr.rootFolderUnknown", path=entry["root"]
+            problem("whisparr.mappingRootMissing", path=entry["stash_path"])
+        elif not entry["stash_path"]:
+            problem("whisparr.mappingMissing", root=entry["root"])
+        elif entry["root"] not in root_paths:
+            problem(
+                "whisparr.rootFolderUnknown",
+                root=entry["root"],
+                path=entry["stash_path"],
             )
-            return result
-        if not entry["stash_path"]:
-            result["detail"] = message("whisparr.mappingMissing")
-            return result
-        if not mapping["exists"]:
-            result["detail"] = message(
-                "whisparr.mappingMissingPath", path=mapping["path"]
+        elif not mapping["exists"]:
+            problem(
+                "whisparr.mappingMissingPath",
+                root=entry["root"],
+                path=mapping["path"],
             )
-            return result
-        if not mapping["in_library"]:
-            result["detail"] = message(
-                "whisparr.mappingNotLibrary", path=mapping["path"]
+        elif not mapping["in_library"]:
+            problem(
+                "whisparr.mappingNotLibrary",
+                root=entry["root"],
+                path=mapping["path"],
             )
-            return result
+        else:
+            probeable.append(row)
 
+    skip_probe = core_values.truthy(ctx.raw_arg("skip_test", ""))
+
+    if not skip_probe:
+        for mapping in probeable:
+            try:
+                visible, _, write_error = path_marker.probe(
+                    mapping["path"],
+                    lambda root=mapping["root"]: whisparr_service.filesystem_names(
+                        cfg, root, timeout=timeout
+                    ),
+                )
+            except PluginError as exc:
+                problem(
+                    "whisparr.mappingProbeFailed",
+                    root=mapping["root"],
+                    path=mapping["path"],
+                )
+                detail, hint = _message(exc)
+                return fail_problems(hint or detail)
+            if write_error:
+                problem(
+                    "whisparr.mappingNoWrite",
+                    root=mapping["root"],
+                    path=mapping["path"],
+                )
+            elif not visible:
+                problem(
+                    "whisparr.mappingNotVisible",
+                    root=mapping["root"],
+                    path=mapping["path"],
+                )
+
+    if problems:
+        return fail_problems()
+
+    result["tested"] = not skip_probe
     result["state"] = "ok"
     result["detail"] = message(
         "common.ready",
@@ -309,7 +362,9 @@ def push(ctx):
     if not saved["roots"] or not saved["roots"][0]["root"]:
         raise PluginError("whisparr.noRootFolder")
     if not saved["roots"][0]["stash_path"]:
-        raise PluginError("whisparr.mappingMissing")
+        raise PluginError(
+            "whisparr.mappingMissing", root=saved["roots"][0]["root"]
+        )
 
     endpoint = str(ctx.arg("endpoint", "") or "").strip()
     scene_id = str(ctx.arg("scene_id", "") or "").strip()
@@ -320,7 +375,9 @@ def push(ctx):
 
     scene_key = fields.stash_key(endpoint, scene_id)
     title = _title(ctx, scene_id)
-    conn = db.connect(db.db_path(ctx.plugin_dir))
+    conn = db.connect(
+        db.db_path(ctx.plugin_dir), page_cache_mb=db.SMALL_CACHE_MB
+    )
     try:
         schema.ensure_schema(conn)
         active = downloads.active(conn, scene_key)
@@ -500,7 +557,9 @@ def action(ctx):
     what = str(ctx.arg("action", "") or "").strip().lower()
     if not scene_key:
         raise PluginError("whisparr.sceneMissing")
-    conn = db.connect(db.db_path(ctx.plugin_dir))
+    conn = db.connect(
+        db.db_path(ctx.plugin_dir), page_cache_mb=db.SMALL_CACHE_MB
+    )
     try:
         schema.ensure_schema(conn)
         row = downloads.get(conn, scene_key)

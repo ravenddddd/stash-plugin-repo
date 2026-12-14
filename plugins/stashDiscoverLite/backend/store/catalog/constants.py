@@ -6,4 +6,7 @@ from .. import fields
 # builds (999 by default before 3.32).
 BATCH = 400
 MAX_URLS = fields.MAX_URLS
+# The card/detail display cap; tags_json stores every tag for the picker and
+# filters.
+MAX_TAGS = 40
 

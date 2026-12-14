@@ -5,6 +5,7 @@ grouped by the library record they resolve to.
 """
 
 from .. import fields, search
+from ..sql import in_clause
 from . import filters
 
 ENTITY_KINDS = {
@@ -141,19 +142,17 @@ def entities(conn, payload, _plugin_dir=None, local_map=None):
         # name the row carries.
         tag_id = "json_extract(j.value, '$.id')"
         tag_name = "json_extract(j.value, '$.name')"
-        local = ""
+        local, local_params = "", []
         if local_ids:
-            local = (
-                " OR " + tag_id + " IN ("
-                + ",".join("?" for _ in local_ids) + ")"
-            )
+            clause, local_params = in_clause(tag_id, local_ids)
+            local = " OR " + clause
         for term in search.terms(payload.get("q")):
             clause = "COALESCE(" + tag_name + ", '') LIKE ?"
             if local:
                 clause = "(" + clause + local + ")"
             clauses.append(clause)
             params.append("%" + term + "%")
-            params.extend(local_ids)
+            params.extend(local_params)
         clauses.append(tag_id + " IS NOT NULL AND " + tag_id + " <> ''")
         where = " WHERE " + " AND ".join(clauses)
         from_sql = "scenes s CROSS JOIN json_each(s.tags_json) j"
@@ -211,6 +210,9 @@ def entities(conn, payload, _plugin_dir=None, local_map=None):
     if link_on:
         clauses.append(link_on)
 
+    local_clause, local_args = (
+        in_clause(id_column, local_ids) if local_ids else ("", [])
+    )
     for term in search.terms(payload.get("q")):
         like = "%" + term + "%"
         parts = ["b.name LIKE ?"]
@@ -218,11 +220,9 @@ def entities(conn, payload, _plugin_dir=None, local_map=None):
         if aliases:
             parts.append(aliases + " LIKE ?")
             args.append(like)
-        if local_ids:
-            parts.append(
-                id_column + " IN (" + ",".join("?" for _ in local_ids) + ")"
-            )
-            args.extend(local_ids)
+        if local_clause:
+            parts.append(local_clause)
+            args.extend(local_args)
         clauses.append(
             "(" + " OR ".join(parts) + ")" if len(parts) > 1 else parts[0]
         )

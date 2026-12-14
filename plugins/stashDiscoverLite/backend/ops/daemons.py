@@ -17,18 +17,31 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 from .. import MANIFEST
-from ..core.daemon_files import NAMES, ROLE_MEDIA, ROLE_SYNC
+from ..core import lockfile
+from ..core.daemon_files import (
+    HEARTBEATS,
+    NAMES,
+    PROBE_SECONDS,
+    ROLE_MEDIA,
+    ROLE_SYNC,
+)
+from ..core.errors import PluginError
+from ..core.lockfile import pid_alive as _pid_alive
 from ..store import db, sync_state
 
 DEFAULT_INTERVAL = 300
+# A worker's heartbeat is its liveness; three probe intervals without one
+# means the PID file points at something else (a reused PID) or a dead worker.
+HEARTBEAT_STALE_MS = 3 * PROBE_SECONDS * 1000
 
 # The file names are shared with the worker, which removes them when it stops
 # itself (the entry layer cannot import this module).
 FILES = {
-    ROLE_SYNC: {**NAMES[ROLE_SYNC], "heartbeat": sync_state.HEARTBEAT_SYNC},
-    ROLE_MEDIA: {**NAMES[ROLE_MEDIA], "heartbeat": sync_state.HEARTBEAT_MEDIA},
+    ROLE_SYNC: {**NAMES[ROLE_SYNC], "heartbeat": HEARTBEATS[ROLE_SYNC]},
+    ROLE_MEDIA: {**NAMES[ROLE_MEDIA], "heartbeat": HEARTBEATS[ROLE_MEDIA]},
 }
 
 # The sync role's names, kept as module names because the helpers default to
@@ -62,35 +75,6 @@ def _version(plugin_dir):
     except OSError:
         return ""
     return ""
-
-
-def _pid_alive(pid):
-    if not isinstance(pid, int) or pid <= 0:
-        return False
-    try:
-        if sys.platform == "win32":
-            # A Windows pid probe must not signal the process.
-            import ctypes
-
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
-            if not handle:
-                return False
-            ctypes.windll.kernel32.CloseHandle(handle)
-            return True
-        os.kill(pid, 0)
-    except Exception:
-        return False
-    # A process that exited but was not reaped still answers `kill(pid, 0)`;
-    # on Linux its state says so, and treating a zombie as running would keep
-    # the pid file forever and block every restart.
-    try:
-        with open("/proc/{}/stat".format(pid), "r", encoding="utf-8") as handle:
-            fields = handle.read().split()
-        if len(fields) > 2 and fields[2] == "Z":
-            return False
-    except OSError:
-        pass  # no procfs (macOS, Windows): the signal probe is the answer
-    return True
 
 
 def _read_pid(plugin_dir, name=None):
@@ -148,26 +132,64 @@ def _log_tail(plugin_dir, name=None, limit=1500):
         return ""
 
 
+def _stale_paths(plugin_dir, files):
+    """The pid, runtime and control files a dead worker leaves behind."""
+    return [
+        _path(plugin_dir, files[key])
+        for key in ("control", "pid", "runtime")
+    ]
+
+
+def _drop_paths(paths):
+    for path in paths:
+        lockfile.drop(path)
+
+
+def _sweep_stale(plugin_dir, files):
+    """Drop a dead worker's files under the start lock (never a starter's)."""
+    if not plugin_dir:
+        return
+    lock = _path(plugin_dir, files["lock"])
+    if not lockfile.claim(lock):
+        return
+    try:
+        _drop_paths(_stale_paths(plugin_dir, files))
+    finally:
+        lockfile.drop(lock)
+
+
 def status(conn=None, plugin_dir=None, _payload=None, role=ROLE_SYNC):
     files = _files(role)
     info = _read_pid(plugin_dir, files["pid"]) or {}
     pid = info.get("pid")
-    alive = _pid_alive(pid)
     version = _version(plugin_dir)
-    beat = (
-        sync_state.get(conn, files["heartbeat"]) if conn is not None else 0
-    )
+    beat = 0
+    owner = ""
+    if conn is not None:
+        beat, owner = sync_state.get_value(conn, files["heartbeat"])
+    now = db.now_ms()
+    fresh = beat > 0 and now - beat <= HEARTBEAT_STALE_MS
+    owner = owner.strip()
+    owner_ok = not owner or owner == str(pid)
+    started = int(info.get("started_at") or 0)
+    starting = started > 0 and now - started <= HEARTBEAT_STALE_MS
+    if conn is None:
+        running = _pid_alive(pid)
+    else:
+        running = _pid_alive(pid) and ((fresh and owner_ok) or starting)
+    if not running:
+        _sweep_stale(plugin_dir, files)
     return {
         "role": role,
-        "running": alive,
-        "pid": pid if alive else None,
+        "running": running,
+        "pid": pid if running else None,
         "version": info.get("version") or "",
         "plugin_version": version,
         "version_matches": (info.get("version") or version) == version,
         "heartbeat_at": beat,
-        "heartbeat_age_ms": (db.now_ms() - beat) if beat else None,
+        "heartbeat_age_ms": (now - beat) if beat else None,
         "started_at": info.get("started_at"),
-        "log_tail": _log_tail(plugin_dir, files["log"]) if alive else "",
+        "log_tail": _log_tail(plugin_dir, files["log"]) if running else "",
     }
 
 
@@ -196,52 +218,15 @@ def _launch(plugin_dir, runtime_path, log_path):
     return process.pid
 
 
-def _read_lock_pid(path):
-    try:
-        with open(path, "r", encoding="ascii") as handle:
-            return int(handle.read().strip() or 0)
-    except (OSError, ValueError):
-        return 0
-
-
 def _acquire_start_lock(plugin_dir, files):
-    """One starter per role: an exclusive file, with a stale-pid retry.
-
-    `O_EXCL` is atomic on both targets. The file holds the starter's pid, so
-    a process killed mid-start leaves a lock the next starter recognizes as
-    stale and replaces.
-    """
+    """One starter per role: an exclusive file, with a stale-pid retry."""
     path = _path(plugin_dir, files["lock"])
-    for _ in range(2):
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            pid = _read_lock_pid(path)
-            if pid and _pid_alive(pid):
-                return None
-            try:
-                os.unlink(path)
-            except OSError:
-                return None
-            continue
-        try:
-            os.write(fd, str(os.getpid()).encode("ascii"))
-        except OSError:
-            os.close(fd)
-            return None
-        return (path, fd)
-    return None
+    return path if lockfile.claim(path) else None
 
 
 def _release_start_lock(lock):
-    path, fd = lock
-    try:
-        os.close(fd)
-    finally:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+    if lock:
+        lockfile.drop(lock)
 
 
 def start(conn, payload, plugin_dir, stash=None, role=ROLE_SYNC):
@@ -284,17 +269,16 @@ def start(conn, payload, plugin_dir, stash=None, role=ROLE_SYNC):
         current = status(conn, plugin_dir, None, role)
         if current["running"]:
             return {**current, "message": "already running"}
-        for stale in (control_path, pid_path):
-            try:
-                os.unlink(stale)
-            except OSError:
-                pass
+        _drop_paths(_stale_paths(plugin_dir, files))
+        if conn is not None:
+            conn.execute(
+                "DELETE FROM sync_state WHERE key=?",
+                (files["heartbeat"],),
+            )
+            conn.commit()
         with open(runtime_path, "w", encoding="utf-8") as handle:
             json.dump(runtime, handle)
-        try:
-            os.chmod(runtime_path, 0o600)  # the file may hold an API key
-        except OSError:
-            pass
+        db.private(runtime_path)  # the file may hold an API key
 
         pid = _launch(
             plugin_dir, runtime_path, _path(plugin_dir, files["log"])
@@ -307,10 +291,7 @@ def start(conn, payload, plugin_dir, stash=None, role=ROLE_SYNC):
         }
         with open(pid_path, "w", encoding="utf-8") as handle:
             json.dump(record, handle)
-        try:
-            os.chmod(pid_path, 0o600)
-        except OSError:
-            pass
+        db.private(pid_path)
     finally:
         _release_start_lock(lock)
     # Give the child a moment to show up in the heartbeats.
@@ -335,20 +316,9 @@ def stop(conn, payload, plugin_dir, role=ROLE_SYNC):
     try:
         current = status(conn, plugin_dir, None, role)
         control_path = _path(plugin_dir, files["control"])
-        stale_files = (
-            control_path,
-            _path(plugin_dir, files["pid"]),
-            # A SIGKILLed worker cannot remove its own runtime file, and that
-            # file may hold the API key; the process that notices the dead pid
-            # owns it.
-            _path(plugin_dir, files["runtime"]),
-        )
+        stale_files = _stale_paths(plugin_dir, files)
         if not current["running"]:
-            for stale in stale_files:
-                try:
-                    os.unlink(stale)
-                except OSError:
-                    pass
+            _drop_paths(stale_files)
             return {
                 **status(conn, plugin_dir, None, role),
                 "message": "not running",
@@ -366,14 +336,49 @@ def stop(conn, payload, plugin_dir, role=ROLE_SYNC):
                 **status(conn, plugin_dir, None, role),
                 "message": "stopping",
             }
-        for stale in stale_files:
-            try:
-                os.unlink(stale)
-            except OSError:
-                pass
+        _drop_paths(stale_files)
         return {**status(conn, plugin_dir, None, role), "message": "stopped"}
     finally:
         _release_start_lock(lock)
+
+
+@contextmanager
+def stopped(conn, plugin_dir, stash=None, ensure=False):
+    """Stop both resident workers; restart on exit.
+
+    `ensure` starts both roles the way a page load would, so a restore
+    leaves the workers in their normal state. Without it, only the roles
+    that were running when the block began are started again.
+    """
+    if not plugin_dir:
+        yield
+        return
+    was_running = (
+        []
+        if ensure
+        else [
+            role
+            for role in (ROLE_SYNC, ROLE_MEDIA)
+            if status(conn, plugin_dir, None, role)["running"]
+        ]
+    )
+    try:
+        for role, worker in ((ROLE_SYNC, "sync"), (ROLE_MEDIA, "media")):
+            result = stop(conn, {}, plugin_dir, role)
+            # "starting" means a page load holds the start lock: the worker
+            # is about to launch and write, so the operation must not proceed.
+            if result.get("running") or result.get("message") == "starting":
+                raise PluginError("common.workerRunning", worker=worker)
+        yield
+    finally:
+        for role in (ROLE_SYNC, ROLE_MEDIA) if ensure else was_running:
+            try:
+                if role == ROLE_SYNC:
+                    action(conn, {"action": "ensure"}, plugin_dir, stash)
+                else:
+                    media_action(conn, {"action": "ensure"}, plugin_dir, stash)
+            except Exception:  # noqa: BLE001 - the next page load retries
+                pass
 
 
 def _sync_wanted(stash):

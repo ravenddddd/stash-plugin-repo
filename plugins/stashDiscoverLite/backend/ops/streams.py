@@ -20,7 +20,7 @@ from ..services import paging
 from ..services.source import capabilities, queries, sources
 from ..services.source import client as box_service
 from ..store import catalog, db, fields, streams, trend
-from . import entities, owned
+from . import mirrors
 
 PAGE = queries.PER_PAGE
 # A background walk leaves the source alone between pages; an interactive read
@@ -178,6 +178,9 @@ def _fetch_page(conn, box, endpoint, kind, target_ids, page, plugin_dir=""):
     `top_updated` is the newest source update time on the page. An entity head
     walk uses the ids to find the previous head row; `overlap` alone cannot
     tell a row this stream wrote from one another stream wrote first.
+
+    A page whose rows all failed to store raises; the caller must not record
+    it as read.
     """
     result = box_service.scene_page(
         box,
@@ -191,7 +194,7 @@ def _fetch_page(conn, box, endpoint, kind, target_ids, page, plugin_dir=""):
     # The plugin directory decides whether a row has a shots source; without
     # it every synced scene would be recorded as `nosource` (see the note in
     # `store/catalog._upsert_scene`).
-    catalog.upsert(conn, {"endpoint": endpoint, "scenes": rows}, plugin_dir)
+    catalog.upsert_page(conn, endpoint, rows, plugin_dir)
     if kind == "trend":
         offset = (page - 1) * PAGE
         trend.replace(
@@ -314,6 +317,11 @@ def delta_pages(conn, box, endpoint, kind, target_ids, watermark,
     watermark's timestamp were on the page that recorded it. A quiet round is
     therefore one request and no writes.
 
+    A page that stored some of its rows advances the watermark; the rows that
+    failed on it are dropped with a warning (the per-row savepoint's
+    contract). A page that stored nothing raises, so the caller keeps the old
+    watermark and the next pass retries it.
+
     `bootstrap` reads exactly one page and records its top as the watermark:
     that is how a complete stream from before the watermark existed starts
     incrementing without a full re-walk.
@@ -359,10 +367,9 @@ def delta_pages(conn, box, endpoint, kind, target_ids, watermark,
             top = str(rows[0].get("updated") or "")
         if bootstrap:
             if rows:
-                catalog.upsert(
-                    conn, {"endpoint": endpoint, "scenes": rows}, plugin_dir
+                written += catalog.upsert_page(
+                    conn, endpoint, rows, plugin_dir
                 )
-                written += len(rows)
                 if progress is not None:
                     progress["rows"] = written
             break
@@ -380,10 +387,7 @@ def delta_pages(conn, box, endpoint, kind, target_ids, watermark,
                 # Rows sharing the watermark's timestamp were on the page
                 # that set it, so equality is the end, not a change.
                 break
-        catalog.upsert(
-            conn, {"endpoint": endpoint, "scenes": rows}, plugin_dir
-        )
-        written += len(rows)
+        written += catalog.upsert_page(conn, endpoint, rows, plugin_dir)
         if progress is not None:
             progress["rows"] = written
         if len(scenes) < PAGE:
@@ -523,12 +527,12 @@ def ensure(conn, box, endpoint, key, kind, target_ids, need_pages,
         # above).
         baseline = current.get("baseline_at") or top
         completed = total > 0 and kept * PAGE >= total
-        state = streams.save(
+        streams.save(
             conn,
             endpoint,
             key,
             pages=kept,
-            total=total or (state or {}).get("total") or 0,
+            total=total or None,
             fetched_at=now if refresh else None,
             head_id=head_id if refresh and entity else None,
             # A stream's first page is the baseline's start: edits during the
@@ -637,12 +641,6 @@ def stream(conn, payload, plugin_dir=None, stash=None):
     }
     need = max(1, int(math.ceil((offset + limit) / float(PAGE))))
 
-    # A "missing" read excludes what the library owns, so the mirror has to be
-    # current before the rows are selected. One local SELECT over Stash's own
-    # database (see owned.py); other reads never touch it. The source list was
-    # already resolved above, so it is handed over rather than fetched again.
-    from ..store import criteria as criteria_filter
-
     # The page's first paint: answer from the rows the store already holds and
     # skip everything that makes them fresh — the ownership and entity
     # mirrors, and the source head walk. The normal read that follows this one
@@ -656,28 +654,22 @@ def stream(conn, payload, plugin_dir=None, stash=None):
     # The list's own ceiling: a view list follows its row setting, an entity
     # stream keeps the page budget.
     cap_pages = _view_pages(kind, cfg) or streams.max_pages(key)
-    wants_owned = criteria_filter.owned_requested(payload.get("criteria"))
-    owned_state = None
-    if not quick and (
-        payload.get("missing_only") is True
-        or payload.get("include_owned") is True
-        or wants_owned
-    ):
-        owned_state = owned.refresh(
-            conn,
-            {
-                "boxes": [
-                    {"endpoint": endpoint, "api_key": box.get("api_key", "")}
-                    for endpoint, box in boxes.items()
-                ],
-                # The read may carry the entity whose owned count the tab
-                # shows: one attach answers both, so they agree by construction.
-                "owned_entity": payload.get("owned_entity"),
-            },
-            plugin_dir,
-            stash=stash,
-        )
-        entities.refresh(conn, {}, plugin_dir, stash=stash)
+    owned_state = mirrors.refresh_read(
+        conn,
+        payload,
+        plugin_dir,
+        stash=stash,
+        quick=quick,
+        owned_payload={
+            "boxes": [
+                {"endpoint": endpoint, "api_key": box.get("api_key", "")}
+                for endpoint, box in boxes.items()
+            ],
+            # The read may carry the entity whose owned count the tab shows:
+            # one attach answers both, so they agree by construction.
+            "owned_entity": payload.get("owned_entity"),
+        },
+    )
 
     # Cache-only lists never read the source: no head refresh, no missing
     # pages. They answer from what the store already holds, and the pager's
@@ -829,7 +821,7 @@ def stream(conn, payload, plugin_dir=None, stash=None):
             if pages > state["pages"]:
                 streams.save(
                     conn, endpoint, key, pages=pages,
-                    total=total or state["total"],
+                    total=total or None,
                 )
             elif total and total != int(state.get("total") or 0):
                 # The walk learned the list's real extent without adding a
@@ -882,7 +874,7 @@ def stream(conn, payload, plugin_dir=None, stash=None):
             if pages >= first:
                 streams.save(
                     conn, endpoint, key, pages=pages,
-                    total=total or current.get("total"),
+                    total=total or None,
                 )
             elif total and total != int(current.get("total") or 0):
                 streams.save(conn, endpoint, key, total=total)
@@ -906,56 +898,54 @@ def stream(conn, payload, plugin_dir=None, stash=None):
     ceiling = pages_counted * PAGE
     matched = None
     if kind == "trend":
-        # The stored ranking is served through the same ceiling as the rows:
-        # a page above it (a larger setting left it behind) is not answered,
-        # and the pager's numbers agree with what a page can hold.
-        start = min(offset, ceiling)
-        take = max(0, min(limit, ceiling - start))
-        pairs = trend.page(
-            conn,
-            endpoint,
-            take,
-            start,
-            missing_only=payload.get("missing_only") is True,
-            # The window and the state are criteria, the same shape the
-            # catalog read takes; the dialog's row criteria apply to a stored
-            # read, as they do for the catalog.
-            criteria=criteria if cached_only else window_criteria,
-            # A local order (duration, studio, decision time) reads the same
-            # stored ranking; the source only ever gives its own rank order.
-            # Reversing the rank needs no source read either.
-            sort=payload.get("sort"),
-            direction=payload.get("direction"),
-            # The shuffle seed rides with the page layer; a ranking served
-            # without a source walk keeps the same shuffle across turns.
-            seed=payload.get("seed") if cached_only else None,
-            # A search is a stored-rows filter too: the source has no search.
-            q=payload.get("q") if cached_only else None,
-        )
-        # What the filters leave of the stored ranking. A trend page's `count`
-        # is its own length, so without this a "wanted" view of a 200-row
-        # ranking promised 200 rows while holding four.
-        matched = min(
-            trend.filtered_count(
+        with db.read_snapshot(conn):
+            # The stored ranking is served through the same ceiling as the rows:
+            # a page above it (a larger setting left it behind) is not answered,
+            # and the pager's numbers agree with what a page can hold.
+            start = min(offset, ceiling)
+            take = max(0, min(limit, ceiling - start))
+            trend_filters = {
+                "missing_only": payload.get("missing_only") is True,
+                # The window and the state are criteria, the same shape the
+                # catalog read takes; the dialog's row criteria apply to a
+                # stored read, as they do for the catalog.
+                "criteria": criteria if cached_only else window_criteria,
+                # A search is a stored-rows filter too: the source has no search.
+                "q": payload.get("q") if cached_only else None,
+            }
+            pairs = trend.page(
                 conn,
                 endpoint,
-                missing_only=payload.get("missing_only") is True,
-                criteria=criteria if cached_only else window_criteria,
-                q=payload.get("q") if cached_only else None,
-            ),
-            ceiling,
-        )
-        cards = catalog.cards_for(
-            conn, [(endpoint, scene_id) for scene_id, _ in pairs], plugin_dir
-        )
-        ordered = []
-        for scene_id, rank in pairs:
-            card = cards.get((endpoint, scene_id))
-            if card is not None:
-                card["rank"] = rank
-                ordered.append(card)
-        scenes = catalog.states(conn, ordered)
-        count = len(scenes)
+                take,
+                start,
+                # A local order (duration, studio, decision time) reads the same
+                # stored ranking; the source only ever gives its own rank order.
+                # Reversing the rank needs no source read either.
+                sort=payload.get("sort"),
+                direction=payload.get("direction"),
+                # The shuffle seed rides with the page layer; a ranking served
+                # without a source walk keeps the same shuffle across turns.
+                seed=payload.get("seed") if cached_only else None,
+                **trend_filters,
+            )
+            # What the filters leave of the stored ranking. A trend page's `count`
+            # is its own length, so without this a "wanted" view of a 200-row
+            # ranking promised 200 rows while holding four.
+            matched = min(
+                trend.filtered_count(conn, endpoint, **trend_filters),
+                ceiling,
+            )
+            cards = catalog.cards_for(
+                conn, [(endpoint, scene_id) for scene_id, _ in pairs], plugin_dir
+            )
+            ordered = []
+            for scene_id, rank in pairs:
+                card = cards.get((endpoint, scene_id))
+                if card is not None:
+                    card["rank"] = rank
+                    ordered.append(card)
+            scenes = catalog.states(conn, ordered)
+            count = len(scenes)
     else:
         result = catalog.scenes(
             conn,

@@ -21,6 +21,8 @@ The caller owns the aliases: every clause names the scene row through
 table `s` and the ranking read calls it `t`.
 """
 
+from .sql import in_clause
+
 TEXT_FIELDS = {
     "title": "s.title",
     "code": "s.code",
@@ -101,14 +103,17 @@ def _date_clause(column, entry):
 
 
 def _number_clause(column, entry):
+    """A numeric criterion over a NOT NULL column; zero means no value."""
     modifier = str(entry.get("modifier") or "EQUALS").upper()
     value = entry.get("value")
     value2 = entry.get("value2")
 
     if modifier == "IS_NULL":
-        return "{0} IS NULL".format(column), []
+        # `duration` stores an unknown length as 0 and `tag_count` is a
+        # COUNT(*), so zero is "no value".
+        return "{0} = 0".format(column), []
     if modifier == "NOT_NULL":
-        return "{0} IS NOT NULL".format(column), []
+        return "{0} <> 0".format(column), []
 
     if modifier in _ARITHMETIC:
         return "{0} {1} ?".format(column, _ARITHMETIC[modifier]), [value]
@@ -116,10 +121,6 @@ def _number_clause(column, entry):
         keyword = "BETWEEN" if modifier == "BETWEEN" else "NOT BETWEEN"
         return "{0} {1} ? AND ?".format(column, keyword), [value, value2]
     return "1", []
-
-
-def _marks(ids):
-    return ",".join("?" for _ in ids)
 
 
 def _groups(values):
@@ -177,9 +178,6 @@ def _link_clause(table, column, entry, endpoint, scene_id):
             + ")"
         )
 
-    def listed(group):
-        return " AND x.{0} IN ({1})".format(column, _marks(group))
-
     if modifier == "IS_NULL":
         return "NOT " + exists(""), []
     if modifier == "NOT_NULL":
@@ -193,28 +191,30 @@ def _link_clause(table, column, entry, endpoint, scene_id):
             # "All of these": every selected entity is present, and one
             # merged local entity matches on any of its box ids.
             for group in groups:
-                parts.append(exists(listed(group)))
-                params.extend(group)
+                sql, args = in_clause("x." + column, group)
+                parts.append(exists(" AND " + sql))
+                params.extend(args)
             if modifier == "EQUALS":
                 # "Only these": nothing beyond the selected entities' ids.
                 others = _flat(groups)
-                parts.append(count(" AND x.{0} NOT IN ({1})".format(
-                    column, _marks(others)
-                )) + " = 0")
-                params.extend(others)
+                sql, args = in_clause("x." + column, others, negate=True)
+                parts.append(count(" AND " + sql) + " = 0")
+                params.extend(args)
         else:
             flat = _flat(groups)
+            sql, args = in_clause("x." + column, flat)
             if modifier == "EXCLUDES":
-                parts.append("NOT " + exists(listed(flat)))
+                parts.append("NOT " + exists(" AND " + sql))
             else:
-                parts.append(exists(listed(flat)))
-            params.extend(flat)
+                parts.append(exists(" AND " + sql))
+            params.extend(args)
 
     if exclude_groups and modifier in ("INCLUDES", "INCLUDES_ALL", "EQUALS"):
         # An excluded entity is excluded through any of its box ids.
         for group in exclude_groups:
-            parts.append("NOT " + exists(listed(group)))
-            params.extend(group)
+            sql, args = in_clause("x." + column, group)
+            parts.append("NOT " + exists(" AND " + sql))
+            params.extend(args)
 
     if not parts:
         return "1", []
@@ -237,22 +237,20 @@ def _studio_clause(column, entry):
     clauses = []
     params = []
     if items:
-        marks = _marks(items)
+        clause, args = in_clause(
+            column, items, negate=(modifier == "EXCLUDES")
+        )
         if modifier == "EXCLUDES":
             # "Not this studio" keeps a scene that names no studio at all.
-            clauses.append(
-                "({0} IS NULL OR {0} NOT IN ({1}))".format(column, marks)
-            )
+            clauses.append("({0} IS NULL OR {1})".format(column, clause))
         else:
-            clauses.append("{0} IN ({1})".format(column, marks))
-        params.extend(items)
+            clauses.append(clause)
+        params.extend(args)
 
     if excludes and modifier in ("INCLUDES", "INCLUDES_ALL", "EQUALS"):
-        marks = _marks(excludes)
-        clauses.append(
-            "({0} IS NULL OR {0} NOT IN ({1}))".format(column, marks)
-        )
-        params.extend(excludes)
+        clause, args = in_clause(column, excludes, negate=True)
+        clauses.append("({0} IS NULL OR {1})".format(column, clause))
+        params.extend(args)
 
     if not clauses:
         return "1", []

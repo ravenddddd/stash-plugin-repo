@@ -9,8 +9,9 @@ stored (`stream_state`).
 `Sync` refreshes one recent window per subscription group — everything the
 source dates after the recent cutoff, which includes the upcoming
 (pre-ordered) scenes — and nothing else. `Scan` walks one entity's whole
-filmography, or every subscribed entity, without a page budget. Both only read
-sources the page shows as enabled and this plugin supports.
+filmography, or every subscribed entity, until an empty page — a short page
+is a filter, not the end — under a runaway cap. Both only read sources the
+page shows as enabled and this plugin supports.
 """
 
 import json
@@ -33,6 +34,10 @@ DEFAULT_RECENT_DAYS = 30
 DEFAULT_REFRESH_HOURS = 24
 # The clock the settings page reads as "last sync"; `recent:*` stays per group.
 SCAN_PAUSE = 0.5
+# A full filmography's runaway guard. The walk stops on an empty page; this
+# cap only bounds a source that never answers one, and it must not shrink
+# with the reported count — that count is the thing that can lie.
+SCAN_MAX_PAGES = 200
 
 
 def _int_setting(config, key, default):
@@ -70,6 +75,11 @@ def _walk_window(conn, box, endpoint, kind, ids, plugin_dir="", since=None,
     turns it into the pass's single bar. `counters`, when given, carries the
     pages requested and rows written so far — the only counts a failed group
     leaves.
+
+    A page the store could not take raises: the group keeps its old clock and
+    baseline and the next pass retries the window. A partially stored page
+    advances, dropping the rows that failed (the per-row savepoint's
+    contract).
     """
     pages = 0
     upserted = 0
@@ -101,11 +111,7 @@ def _walk_window(conn, box, endpoint, kind, ids, plugin_dir="", since=None,
                 key=lambda text: stream_ops.source_time(text) or 0.0,
                 default="",
             )
-        written = catalog.upsert(conn, {
-            "endpoint": endpoint,
-            "scenes": rows,
-        }, plugin_dir)
-        upserted += written.get("upserted", 0)
+        upserted += catalog.upsert_page(conn, endpoint, rows, plugin_dir)
         if counters is not None:
             counters["rows"] = upserted
         if page == 1:
@@ -126,11 +132,7 @@ def _group_hold(conn, key):
     says the recent window was filled once, `wm` is the newest source update
     that pass saw. An absent or unreadable value means "no baseline yet".
     """
-    try:
-        data = json.loads(sync_state.value(conn, key) or "{}")
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return sync_state.object_value(conn, key)
 
 
 def _kept_clocks(conn, config, boxes, groups):
@@ -386,10 +388,8 @@ def sync(conn, ctx):
             partial=partial,
             now=now,
         )
-    # The planner's statistics follow the bulk write. The per-page `optimize`
-    # is sampled and leaves a table it considers small at its old row count —
-    # a stale count is what sends the performers aggregation down a
-    # link-by-link table scan — so one full pass closes the gap.
+    # The planner's statistics follow the bulk write; refresh them once at
+    # the end of the pass.
     if upserted:
         try:
             conn.execute("ANALYZE")
@@ -472,14 +472,20 @@ def _scan_scope(ctx):
 
 
 def scan(conn, ctx):
-    """Walk one entity, or every subscribed entity, without a page budget."""
+    """Walk one entity, or every subscribed entity, until an empty page.
+
+    One target's page write failing keeps that target's cursor where it was
+    and is counted as a failure; the remaining targets still walk. A walk
+    that hits the page cap is left unrefreshed and counted as failed, because
+    neither its end nor its links are known.
+    """
     scope = _scan_scope(ctx)
     if not scope:
         # Clicking Scan in Stash's Tasks page must not even read the
         # subscription list: the scope is the request, and there is none.
         log.info("Scan: no scope, nothing to do")
         progress.message("Scan needs a scope (open it from a performer or studio tab)")
-        return {"pages": 0, "targets": 0}
+        return {"pages": 0, "targets": 0, "failed": 0}
     config = ctx.stash.config() if ctx.stash is not None else {}
     scrapers.set_config(config)
     subscriptions = subscriptions_service.subscribed(ctx.stash)
@@ -487,7 +493,7 @@ def scan(conn, ctx):
     if not targets:
         log.info("Scan: no scope, nothing to do")
         progress.message("Scan needs a scope (open it from a performer or studio tab)")
-        return {"pages": 0, "targets": 0}
+        return {"pages": 0, "targets": 0, "failed": 0}
 
     boxes = sources.boxes_from({}, ctx.stash)
     usable = capabilities.usable_endpoints(conn, config, boxes)
@@ -497,101 +503,133 @@ def scan(conn, ctx):
     if not targets:
         log.info("Scan: no enabled source for the targets")
         progress.message("No enabled source matches the scan targets")
-        return {"pages": 0, "targets": 0}
+        return {"pages": 0, "targets": 0, "failed": 0}
 
     total_pages = 0
     done_pages = 0
+    failed = 0
     for endpoint, kind, target_ids in targets:
         box = boxes.get(endpoint)
         if box is None:
             continue
-        # The first page of the change list answers the count and the
-        # watermark's starting point in one request: the newest source time
-        # before this walk begins. Edits during the walk are newer than it,
-        # so the delta that follows the scan cannot miss them.
-        probe = box_service.scene_page(
-            box,
-            queries.scene_input(
-                "entity:" + kind, 1, 1, ids=target_ids, sort="UPDATED_AT"
-            ),
-        )
-        count = int(probe.get("count") or 0)
-        probe_scenes = probe.get("scenes") or []
-        baseline_at = str((probe_scenes[0] or {}).get("updated") or "")
-        pages_total = max(1, int(math.ceil(count / float(PAGE))))
-        total_pages += pages_total
-        key = streams.entity_key(kind, target_ids)
-        # The whole filmography, from the head: an addition the source dated
-        # back (a 2019 scene entered today) lands in the middle, and a walk
-        # that resumed after the stored pages would step over it. The writes
-        # are upserts, so the pages already stored cost requests, not damage.
-        start = 1
-        progress.message(
-            "Scanning {} {}: {} pages".format(
-                kind, ", ".join(target_ids), pages_total
-            )
-        )
-        head_first = ""
-        seen_ids = set()
-        saw_end = False
-        for page in range(start, pages_total + 1):
-            streams.lock(conn, endpoint, key)
-            result = box_service.scene_page(
+        try:
+            # The first page of the change list answers the count and the
+            # watermark's starting point in one request: the newest source time
+            # before this walk begins. Edits during the walk are newer than it,
+            # so the delta that follows the scan cannot miss them.
+            probe = box_service.scene_page(
                 box,
                 queries.scene_input(
-                    "entity:" + kind, page, PAGE, ids=target_ids
+                    "entity:" + kind, 1, 1, ids=target_ids, sort="UPDATED_AT"
                 ),
             )
-            rows = queries.catalog_rows(result)
-            if page == 1:
-                head_first = (
-                    str((rows[0] or {}).get("id") or "") if rows else ""
+            count = int(probe.get("count") or 0)
+            probe_scenes = probe.get("scenes") or []
+            baseline_at = str((probe_scenes[0] or {}).get("updated") or "")
+            pages_total = max(1, int(math.ceil(count / float(PAGE))))
+            total_pages += pages_total
+            key = streams.entity_key(kind, target_ids)
+            # The whole filmography, from the head: an addition the source
+            # dated back (a 2019 scene entered today) lands in the middle, and
+            # a walk that resumed after the stored pages would step over it.
+            # The writes are upserts, so the pages already stored cost
+            # requests, not damage.
+            progress.message(
+                "Scanning {} {}: {} pages".format(
+                    kind, ", ".join(target_ids), pages_total
                 )
-            seen_ids.update(str(row.get("id") or "") for row in rows)
-            catalog.upsert(conn, {
-                "endpoint": endpoint,
-                "scenes": rows,
-            }, ctx.plugin_dir)
+            )
+            head_first = ""
+            seen_ids = set()
+            # Links present before the walk are the only ones this pass may
+            # prune: a link another process writes while the pages are read
+            # is not in this set and is left for the next Scan to judge.
+            linked_before = catalog.linked_scene_ids(
+                conn, endpoint, kind, target_ids
+            )
+            saw_end = False
+            for page in range(1, SCAN_MAX_PAGES + 1):
+                if page > 1:
+                    time.sleep(SCAN_PAUSE)
+                streams.lock(conn, endpoint, key)
+                result = box_service.scene_page(
+                    box,
+                    queries.scene_input(
+                        "entity:" + kind, page, PAGE, ids=target_ids
+                    ),
+                )
+                if not (result.get("scenes") or []):
+                    # Only an empty page proves the list ended: a short page
+                    # can be a filter or an underreported count.
+                    saw_end = True
+                    break
+                rows = queries.catalog_rows(result)
+                if page == 1 and rows:
+                    head_first = str(rows[0].get("id") or "")
+                seen_ids.update(str(row.get("id") or "") for row in rows)
+                catalog.upsert_page(conn, endpoint, rows, ctx.plugin_dir)
+                streams.save(
+                    conn,
+                    endpoint,
+                    key,
+                    pages=page,
+                    total=max(count, len(seen_ids)),
+                    head_id=head_first if page == 1 else None,
+                )
+                done_pages += 1
+                progress.progress(min(done_pages / float(total_pages), 0.99))
+            if not saw_end:
+                # Neither the end nor the links are known; leaving the clock
+                # alone makes the next pass try again.
+                failed += 1
+                log.warn(
+                    "Scan: {} {} hit the page cap; links kept".format(
+                        kind, endpoint
+                    )
+                )
+                continue
+            # A link the source no longer returns is a deleted scene or a
+            # removed association. Only a walk that read an empty page after
+            # rows may say so; a short page can be a filter, and a count the
+            # source does not serve must not turn into "everything past it is
+            # stale".
+            if len(seen_ids) < count:
+                log.warn(
+                    "Scan: {} {} ended after {} of {} rows; links kept".format(
+                        kind, endpoint, len(seen_ids), count
+                    )
+                )
+            elif seen_ids:
+                stale = linked_before - seen_ids
+                if stale:
+                    with conn:
+                        removed = catalog.prune_links(
+                            conn, endpoint, kind, target_ids, stale
+                        )
+                    if removed:
+                        log.info(
+                            "Scan: pruned {} stale links for {}".format(
+                                removed, kind
+                            )
+                        )
+            # A full walk reads the head too, so the 12-hour clock is
+            # confirmed by it: the byline's "refreshed … ago" is true again.
+            # The pass also fixes the watermark: it started at `baseline_at`,
+            # so every edit made while the pages were read is newer than the
+            # watermark and will be picked up by the next delta.
             streams.save(
                 conn,
                 endpoint,
                 key,
-                pages=page,
-                total=count,
-                head_id=head_first if page == 1 else None,
+                fetched_at=db.now_ms(),
+                baseline_at=baseline_at or None,
+                watermark=baseline_at or None,
             )
-            done_pages += 1
-            progress.progress(min(done_pages / float(total_pages), 0.99))
-            if len(result.get("scenes") or []) < PAGE:
-                streams.save(conn, endpoint, key, pages=pages_total, total=count)
-                saw_end = True
-                break
-            time.sleep(SCAN_PAUSE)
-        # A link the source no longer returns is a deleted scene or a removed
-        # association. Only a walk that reached the end of the list may say so
-        # (a short page, or the count's rows all seen); a count that lies low
-        # must not turn into "everything past it is stale".
-        if saw_end or (count > 0 and len(seen_ids) >= count):
-            removed = catalog.prune_links(
-                conn, endpoint, kind, target_ids, seen_ids
+        except Exception as error:  # noqa: BLE001 - one target, not the scan
+            log.warn(
+                "Scan: {} {} failed: {}".format(kind, endpoint, error)
             )
-            if removed:
-                log.info(
-                    "Scan: pruned {} stale links for {}".format(removed, kind)
-                )
-        # A full walk reads the head too, so the 12-hour clock is confirmed by
-        # it: the byline's "refreshed … ago" is true again. The pass also
-        # fixes the watermark: it started at `baseline_at`, so every edit made
-        # while the pages were read is newer than the watermark and will be
-        # picked up by the next delta.
-        streams.save(
-            conn,
-            endpoint,
-            key,
-            fetched_at=db.now_ms(),
-            baseline_at=baseline_at or None,
-            watermark=baseline_at or None,
-        )
+            failed += 1
 
     # A full walk rewrites large parts of the catalog; refresh the planner's
     # row counts once, the way the Sync pass does.
@@ -602,9 +640,15 @@ def scan(conn, ctx):
             log.warn("Scan: analyze failed: {}".format(exc))
     progress.progress(1.0)
     log.info(
-        "Scan: {} targets, {} pages".format(len(targets), done_pages)
+        "Scan: {} targets, {} pages, {} failed".format(
+            len(targets), done_pages, failed
+        )
     )
-    return {"pages": done_pages, "targets": len(targets)}
+    return {
+        "pages": done_pages,
+        "targets": len(targets),
+        "failed": failed,
+    }
 
 
 def trailer(conn, ctx):
@@ -934,7 +978,12 @@ def run(ctx):
         raise ValueError("unknown task: {}".format(task or "(empty)"))
     from ..store import schema
 
-    conn = db.connect(db.db_path(ctx.plugin_dir))
+    conn = db.connect(
+        db.db_path(ctx.plugin_dir),
+        page_cache_mb=(
+            db.SMALL_CACHE_MB if task == "request" else db.DEFAULT_CACHE_MB
+        ),
+    )
     try:
         schema.ensure_schema(conn)
         return handler(conn, ctx)

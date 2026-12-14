@@ -1,17 +1,22 @@
-"""Due dates for the one background clock.
+"""Small persisted clocks and the records stored beside them.
 
 `Sync` asks "was the subscription feed refreshed within the window?" and the
 answer has to survive a restart, so it is a row rather than memory. Keys:
-`recent:<endpoint>:<kind>` for a subscription group.
+`recent:<endpoint>:<kind>` for a subscription group, `failed:<endpoint>:<kind>`
+for its backoff, `mirror:<name>` for a library mirror's last refresh. The
+heartbeats and pass clocks share the same key/value/clock row.
 """
 
+import json
+
+from ..core.daemon_files import HEARTBEATS, ROLE_MEDIA, ROLE_SYNC
 from . import db
 
 # The two resident workers mark their own liveness, so a settings page can tell
 # which half of the background is alive: the sync scheduler and the media
 # worker (download polling and imports). One key used to hold both answers.
-HEARTBEAT_SYNC = "heartbeat:sync"
-HEARTBEAT_MEDIA = "heartbeat:media"
+HEARTBEAT_SYNC = HEARTBEATS[ROLE_SYNC]
+HEARTBEAT_MEDIA = HEARTBEATS[ROLE_MEDIA]
 # A group that just failed waits this long before a pass tries it again. The
 # due clock stays where it was, so the group is still due afterwards; the
 # backoff only keeps a page open (or a tick) from hammering a source that just
@@ -22,6 +27,10 @@ FAILURE_BACKOFF_MS = 10 * 60 * 1000
 # started one.
 LAST_PASS_KEY = "last"
 DISPATCH_KEY = "dispatch"
+# The library mirrors' last refresh records (see ops/mirrors.py).
+MIRROR_OWNED = "mirror:owned"
+MIRROR_ENTITIES = "mirror:entity-states"
+MIRROR_LINKS = "mirror:performer-links"
 
 
 def get(conn, key):
@@ -40,6 +49,10 @@ def clocks(conn):
             " WHERE key LIKE 'recent:%' OR key LIKE 'failed:%'"
         )
     }
+
+
+def _stale(at, now, interval_ms):
+    return at <= 0 or now - at >= interval_ms
 
 
 def _backing_off(at, now, backoff_ms=FAILURE_BACKOFF_MS):
@@ -85,6 +98,37 @@ def value(conn, key):
     return str(row[0] or "") if row else ""
 
 
+def json_object(text):
+    """Parse a stored JSON object, or `{}` when it is absent or malformed."""
+    try:
+        data = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def object_value(conn, key):
+    """The JSON object stored beside a key, or `{}` when absent or unreadable."""
+    return json_object(value(conn, key))
+
+
+def get_value(conn, key):
+    """`(at, value)` for one key in one read, `(0, "")` when absent."""
+    row = conn.execute(
+        "SELECT at, value FROM sync_state WHERE key=?", (key,)
+    ).fetchone()
+    return (int(row[0]), str(row[1] or "")) if row else (0, "")
+
+
+def fresh_value(conn, key, interval_ms, now=None):
+    """`(at, value)` while a key's clock is inside `interval_ms`, else None."""
+    now = db.now_ms() if now is None else now
+    at, text = get_value(conn, key)
+    if _stale(at, now, interval_ms):
+        return None
+    return at, text
+
+
 def set_value(conn, key, text, now=None):
     """Record a group's JSON and stamp its clock in one write."""
     now = db.now_ms() if now is None else now
@@ -112,7 +156,7 @@ def mark(conn, key, now=None):
 def due(conn, key, interval_ms, now=None):
     now = db.now_ms() if now is None else now
     at = get(conn, key)
-    return at <= 0 or now - at >= interval_ms, at
+    return _stale(at, now, interval_ms), at
 
 
 def failed(conn, key, backoff_ms, now=None):

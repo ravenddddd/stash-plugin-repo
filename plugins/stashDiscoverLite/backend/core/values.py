@@ -33,3 +33,14 @@ def clamp_int(value, low, high, fallback):
     except (TypeError, ValueError):
         return fallback
     return max(low, min(high, number))
+
+
+def year_of(value):
+    """The first four digits of a year or fuzzy date, or None."""
+    if isinstance(value, (int, float)):
+        return int(value) if value > 0 else None
+    text = str(value or "").strip()
+    if len(text) >= 4 and text[:4].isdigit():
+        year = int(text[:4])
+        return year if year > 0 else None
+    return None

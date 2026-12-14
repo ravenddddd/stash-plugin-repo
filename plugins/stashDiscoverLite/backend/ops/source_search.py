@@ -19,8 +19,7 @@ from ..core.errors import PluginError
 from ..services.source import capabilities, queries, sources
 from ..services.source import client as box_service
 from ..store import catalog, fields, search_windows
-from ..store import criteria as criteria_filter
-from . import entities, owned
+from . import mirrors
 
 # The source's per-page maximum, and the one-shot window the page draws from:
 # the same page size every other source read uses.
@@ -99,18 +98,8 @@ def run(conn, payload, plugin_dir=None, stash=None):
         search_windows.prune(conn, endpoint)
     ids = list(window["ids"])
     # The window read applies the library half and the ignored-entity
-    # decisions from the same mirrors every other list reads. The store's
-    # own op refreshes them first when the criteria ask; a search answers
-    # the same criteria and has to do the same, or an owned or ignored row
-    # the library gained since the last feed read still counts as missing.
-    criteria = payload.get("criteria")
-    if (
-        payload.get("missing_only") is True
-        or payload.get("include_owned") is True
-        or criteria_filter.owned_requested(criteria)
-    ):
-        owned.refresh(conn, payload, plugin_dir, stash=stash)
-        entities.refresh(conn, payload, plugin_dir, stash=stash)
+    # decisions from the same mirrors every other list reads.
+    mirrors.refresh_read(conn, payload, plugin_dir, stash=stash)
     read, relevance, offset, limit = _window_read(payload, endpoint, ids)
     result = catalog.scenes(conn, read, plugin_dir)
     scenes = result.get("scenes") or []

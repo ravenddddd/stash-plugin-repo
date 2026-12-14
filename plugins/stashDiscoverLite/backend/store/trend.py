@@ -12,6 +12,16 @@ from . import criteria as criteria_filter
 from . import db, search, shuffle
 
 
+def _scene_exists(condition=""):
+    """The scene row a rank refers to, with an extra condition on `s`."""
+    return (
+        "EXISTS (SELECT 1 FROM scenes s"
+        " WHERE s.endpoint = t.endpoint AND s.box_scene_id = t.scene_id"
+        + condition
+        + ")"
+    )
+
+
 def replace(conn, endpoint, rows, now=None):
     """Store one page of a ranking; `rows` are `(scene_id, rank)` pairs."""
     now = db.now_ms() if now is None else now
@@ -50,6 +60,12 @@ def _filter_clause(missing_only=False, q=None, criteria=None):
     decision_states = criteria_filter.decision_states(payload)
     release_states = criteria_filter.release_states(payload)
     clause = ""
+    # A rank is only an order: a row whose scene is missing (the upsert
+    # rejected it, or the row was removed later) has no card to render, so it
+    # is not part of the list or its count. Release, search and criteria
+    # clauses each check the scene row themselves; the guard is added below
+    # only when none of them ran.
+    scene_checked = False
     if missing_only:
         clause += (
             " AND NOT EXISTS (SELECT 1 FROM owned_keys o"
@@ -89,36 +105,33 @@ def _filter_clause(missing_only=False, q=None, criteria=None):
         params.extend(decision_states)
     if release_states and set(release_states) != {"released", "upcoming"}:
         marks = ",".join("?" for _ in release_states)
-        clause += (
-            " AND EXISTS (SELECT 1 FROM scenes s"
-            " WHERE s.endpoint = t.endpoint AND s.box_scene_id = t.scene_id"
+        clause += " AND " + _scene_exists(
             " AND CASE WHEN (s.release_date IS NULL OR s.release_date = ''"
             " OR s.release_date > ?) THEN 'upcoming' ELSE 'released' END"
-            " IN (" + marks + "))"
+            " IN (" + marks + ")"
         )
         params.append(datetime.date.today().isoformat())
         params.extend(release_states)
+        scene_checked = True
     # The free-text search runs over the ranking's own scenes, with the same
     # fields the catalog read uses.
     for term in search.terms(q):
         field_sql, values = search.clause(term)
-        clause += (
-            " AND EXISTS (SELECT 1 FROM scenes s"
-            " WHERE s.endpoint = t.endpoint AND s.box_scene_id = t.scene_id"
-            " AND " + field_sql + ")"
-        )
+        clause += " AND " + _scene_exists(" AND " + field_sql)
         params.extend(values)
+        scene_checked = True
     # The filter dialog's criteria, against the ranking's own rows: the same
     # expressions the catalog read uses, correlated to this rank's scene.
     if criteria:
         parts, values = criteria_filter.clauses(criteria)
         if parts:
-            clause += (
-                " AND EXISTS (SELECT 1 FROM scenes s"
-                " WHERE s.endpoint = t.endpoint AND s.box_scene_id = t.scene_id"
-                " AND " + " AND ".join(parts) + ")"
+            clause += " AND " + _scene_exists(
+                " AND " + " AND ".join(parts)
             )
             params.extend(values)
+            scene_checked = True
+    if not scene_checked:
+        clause += " AND " + _scene_exists()
     return clause, params
 
 
@@ -233,9 +246,12 @@ def filtered_count(conn, endpoint, missing_only=False, q=None,
 
 
 def count(conn, endpoint):
+    """The ranking's size: its rows that have a scene row to render."""
     return int(
         conn.execute(
-            "SELECT COUNT(*) FROM trend WHERE endpoint=?", (endpoint,)
+            "SELECT COUNT(*) FROM trend t"
+            " WHERE t.endpoint=? AND " + _scene_exists(),
+            (endpoint,),
         ).fetchone()[0]
     )
 

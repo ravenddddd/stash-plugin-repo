@@ -23,6 +23,7 @@ in Stash's edit panel is enough for a test instance.
 """
 
 from ..adapters import stash_db
+from ..store import sync_state
 from ..store.mirrors import entity_states
 from . import mirrors
 
@@ -77,71 +78,10 @@ def refresh(conn, _payload=None, plugin_dir=None, stash=None):
         conn,
         stash,
         "entity-state",
+        sync_state.MIRROR_ENTITIES,
         lambda path: _rows(conn, path),
         lambda rows: entity_states.replace(conn, rows),
     )
-
-
-def excluded(conn, payload=None, _plugin_dir=None, _stash=None):
-    """How many of a performer's stored scenes the ignores take out of a list.
-
-    The catalog read drops a row when any of its performers, its studio or one
-    of its tags is ignored (`store/catalog/filters._where`). This counts that loss for
-    one performer and splits it by the reason, so a reader can see what an
-    ignored tag or studio hides on an entity's page.
-    """
-    payload = payload if isinstance(payload, dict) else {}
-    kind = str(payload.get("kind") or "performer").strip().lower()
-    box_id = str(payload.get("box_id") or "").strip().lower()
-    endpoint = str(payload.get("endpoint") or "").strip().lower()
-    if kind != "performer" or not box_id or not endpoint:
-        raise ValueError("excluded needs a performer box id and endpoint")
-
-    base = (
-        " FROM scenes s WHERE s.endpoint = ?"
-        " AND EXISTS (SELECT 1 FROM scene_performers sp"
-        "  WHERE sp.endpoint = s.endpoint"
-        "  AND sp.box_scene_id = s.box_scene_id"
-        "  AND sp.box_performer_id = ?)"
-    )
-    ignored_performer = (
-        " EXISTS (SELECT 1 FROM scene_performers spx"
-        "  JOIN entity_states i ON i.endpoint = spx.endpoint"
-        "   AND i.kind = 'performer' AND i.box_id = spx.box_performer_id"
-        "  WHERE spx.endpoint = s.endpoint"
-        "  AND spx.box_scene_id = s.box_scene_id AND i.state = 'ignored')"
-    )
-    ignored_studio = (
-        " EXISTS (SELECT 1 FROM entity_states i"
-        "  WHERE i.endpoint = s.endpoint AND i.kind = 'studio'"
-        "  AND i.box_id = s.studio_id AND i.state = 'ignored')"
-    )
-    ignored_tag = (
-        " EXISTS (SELECT 1 FROM scene_tags stx"
-        "  JOIN entity_states i ON i.endpoint = stx.endpoint"
-        "   AND i.kind = 'tag' AND i.box_id = stx.box_tag_id"
-        "  WHERE stx.endpoint = s.endpoint"
-        "  AND stx.box_scene_id = s.box_scene_id AND i.state = 'ignored')"
-    )
-
-    def count(where):
-        sql = "SELECT COUNT(*)" + base + where
-        return int(conn.execute(sql, (endpoint, box_id)).fetchone()[0] or 0)
-
-    return {
-        "endpoint": endpoint,
-        "kind": kind,
-        "box_id": box_id,
-        "stored": count(""),
-        "excluded": count(
-            " AND ("
-            + " OR ".join((ignored_performer, ignored_studio, ignored_tag))
-            + ")"
-        ),
-        "byPerformer": count(" AND " + ignored_performer),
-        "byStudio": count(" AND " + ignored_studio),
-        "byTag": count(" AND " + ignored_tag),
-    }
 
 
 def list_states(conn, payload=None, plugin_dir=None, stash=None):

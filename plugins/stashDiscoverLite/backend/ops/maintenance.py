@@ -18,8 +18,10 @@ re-sync and losing them is losing the reader's work.
 import os
 import shutil
 
+from ..core import db_lock
 from ..store import db, schema
 from ..store.cache import images, shot_cache, trailers
+from . import busy, daemons
 
 # A catalog clear takes the rows a source's lists are built from, and the
 # stored answer to its searches: a window left behind would point at scene
@@ -73,31 +75,36 @@ def stats(conn, payload, _plugin_dir=None):
         "healthy": check == ["ok"],
         "schema_version": version,
         "schema_expected": schema.SCHEMA_VERSION,
-        "schema_ok": version == schema.SCHEMA_VERSION,
+        "schema_ok": version == schema.SCHEMA_VERSION and schema.complete(conn),
         "disk_free_bytes": disk_free,
     }
 
 
-def maintenance(conn, payload, plugin_dir=None):
+def maintenance(conn, payload, plugin_dir=None, stash=None):
     """`db.maintenance` — compact the database file."""
     payload = payload if isinstance(payload, dict) else {}
     action = str(payload.get("action") or "").strip().lower()
     path = db.db_path(plugin_dir)
     before = _bytes(path)
 
-    # The page offers one action: compaction. Analyze runs itself after the
-    # sync's bulk write (`store/catalog.py`) and WAL checkpoints are SQLite's
-    # own job, so neither needs a button.
+    # The page offers one action: compaction. Planner statistics follow the
+    # writes themselves (Sync/Scan ANALYZE at the end, store writes optimize
+    # on close) and WAL checkpoints are SQLite's own job, so neither needs a
+    # button.
     if action != "vacuum":
         raise ValueError("unknown maintenance action: {}".format(action))
-    # VACUUM refuses to run inside a transaction; the connection may hold one
-    # from an earlier write on this op. The rebuild travels through the
-    # write-ahead log; folding it back before measuring makes the returned
-    # sizes the ones on disk rather than numbers waiting for a checkpoint.
-    conn.commit()
-    conn.execute("VACUUM")
-    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    conn.commit()
+    with db_lock.held(plugin_dir):
+        with daemons.stopped(conn, plugin_dir, stash=stash):
+            busy.require_idle(stash)
+            # VACUUM refuses to run inside a transaction; the connection may
+            # hold one from an earlier write on this op. The rebuild travels
+            # through the write-ahead log; folding it back before measuring
+            # makes the returned sizes the ones on disk rather than numbers
+            # waiting for a checkpoint.
+            conn.commit()
+            conn.execute("VACUUM")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.commit()
     return {
         "action": action,
         "before_bytes": before,
@@ -122,23 +129,15 @@ def _remove_cache_files(plugin_dir):
     return removed
 
 
-def clear(conn, payload, plugin_dir=None):
-    """`db.clear` — the destructive operations, each with its own scope.
-
-    `all` needs the confirmation word, because it drops the reader's decisions
-    too — the one thing here that cannot be fetched again.
-    """
-    payload = payload if isinstance(payload, dict) else {}
-    what = str(payload.get("what") or "").strip().lower()
-    removed = 0
-
+def _clear_rows(conn, what, payload, plugin_dir):
     if what == "images":
-        removed = images.clear(conn, plugin_dir)
-    elif what == "shots":
-        removed = shot_cache.clear(conn, plugin_dir)
-    elif what == "trailers":
-        removed = trailers.clear(conn, plugin_dir)
-    elif what == "catalog":
+        return images.clear(conn, plugin_dir)
+    if what == "shots":
+        return shot_cache.clear(conn, plugin_dir)
+    if what == "trailers":
+        return trailers.clear(conn, plugin_dir)
+    if what == "catalog":
+        removed = 0
         endpoint = str(payload.get("endpoint") or "").strip().lower()
         for table in CATALOG_TABLES:
             if endpoint:
@@ -155,13 +154,39 @@ def clear(conn, payload, plugin_dir=None):
         clock = "recent:{}:%".format(endpoint) if endpoint else "recent:%"
         conn.execute("DELETE FROM sync_state WHERE key LIKE ?", (clock,))
         conn.commit()
-    elif what == "all":
-        if str(payload.get("confirm") or "").strip() != "RESET":
-            raise ValueError("a full reset needs the confirmation word")
+        return removed
+    if what == "all":
         schema.reset(conn)
         _remove_cache_files(plugin_dir)
-        removed = -1
-    else:
+        return -1
+    return 0
+
+
+def clear(conn, payload, plugin_dir=None, stash=None):
+    """`db.clear` — the destructive operations, each with its own scope.
+
+    `all` needs the confirmation word, because it drops the reader's decisions
+    too — the one thing here that cannot be fetched again. Catalog and full
+    clears stop the resident workers and refuse a running crawl; the cache
+    clears only take the marker and read the queue.
+    """
+    payload = payload if isinstance(payload, dict) else {}
+    what = str(payload.get("what") or "").strip().lower()
+    if what not in ("images", "shots", "trailers", "catalog", "all"):
         raise ValueError("unknown clear target: {}".format(what))
+    if what == "all" and str(payload.get("confirm") or "").strip() != "RESET":
+        raise ValueError("a full reset needs the confirmation word")
+
+    with db_lock.held(plugin_dir):
+        if what == "all":
+            # A full reset drops every table; the workers must be down.
+            with daemons.stopped(conn, plugin_dir, stash=stash):
+                busy.require_idle(stash)
+                removed = _clear_rows(conn, what, payload, plugin_dir)
+        else:
+            # A catalog or cache clear touches tables the workers do not
+            # write; the marker and the queue check are enough.
+            busy.require_idle(stash)
+            removed = _clear_rows(conn, what, payload, plugin_dir)
 
     return {"what": what, "removed": removed}

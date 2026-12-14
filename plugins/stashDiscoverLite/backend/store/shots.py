@@ -104,21 +104,14 @@ def _local_urls(conn, payload, plugin_dir, urls, cache, fallback=False):
     if not sources:
         return urls
     files = {}
-    # The shot pool takes at most 20 URLs per call; walk the list in windows
-    # and ask for each window's size.
     try:
-        for start in range(0, len(sources), shot_cache.SHOT_BATCH):
-            chunk = sources[start:start + shot_cache.SHOT_BATCH]
-            result = shot_cache.ensure(
-                conn,
-                {
-                    "urls": chunk,
-                    "limit": len(chunk),
-                    "cache_mb": payload.get("shots_cache_mb"),
-                },
-                plugin_dir,
-            )
-            files.update(result.get("files") or {})
+        result = shot_cache.localize(
+            conn,
+            {"cache_mb": payload.get("shots_cache_mb")},
+            plugin_dir,
+            sources,
+        )
+        files.update(result.get("files") or {})
     except Exception:
         # A failed cache write must not blank the modal: fall back to the
         # source URLs (the browser may still refuse them).
@@ -176,7 +169,7 @@ def fetch(conn, payload, plugin_dir=None, stash=None):
     status = str(row[3] or "")
     fetched_at = int(row[2] or 0)
     ttl = SHOTS_TTL_MS if status in ("ok", "nosource") else SHOTS_MISS_TTL_MS
-    links = fields.url_list(json.loads(row[0] or "[]"), fields.MAX_URLS)
+    links = fields.url_list(json.loads(row[0] or "[]"))
     stored_trailer = str(row[4] or "")
     stored_cache = str(row[5] or "")
 

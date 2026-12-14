@@ -9,13 +9,16 @@ with a traceback and reported as an error too.
 import importlib
 import sys
 
-from ..core import log, protocol
+from ..core import db_lock, log, protocol
 from ..core.errors import PluginError
+
+# Both modes reach the same op registry (see `_store`).
+STORE_MODES = ("store", "image")
 
 
 def _caller(ctx, mode):
     """The label the request log puts on this process's source calls."""
-    if mode in ("store", "image"):
+    if mode in STORE_MODES:
         return str(ctx.arg("op", "load") or "load")
     if mode == "task":
         return "task " + str(ctx.arg("task") or "").strip().lower()
@@ -28,6 +31,8 @@ def _store(ctx):
 
     op = ctx.arg("op", "load") or "load"
     return store.run(op, ctx.raw_arg("payload", {}), ctx.plugin_dir, ctx.stash)
+
+
 
 
 # Mode -> (module, attribute); `None` means "defined in this file". Every
@@ -71,6 +76,18 @@ def main(plugin_dir, argv=None):
         fragment = protocol.read_fragment(argv)
         ctx = Ctx(fragment, plugin_dir)
         mode = (ctx.mode or "").strip()
+        # A database-wide operation refuses every call, its own included: a
+        # second one that arrives now must not run beside the first.
+        if db_lock.active(ctx.plugin_dir):
+            raise PluginError("common.databaseBusy")
+        from . import bounded
+
+        if mode in STORE_MODES and not bounded.in_worker():
+            from ..core import regex as regex_filter
+
+            if regex_filter.wanted(ctx.raw_arg("payload")):
+                protocol.emit_answer(bounded.run(fragment, plugin_dir))
+                return
         from ..services.source import routing
 
         # A task already holds Stash's only job slot; everything else submits

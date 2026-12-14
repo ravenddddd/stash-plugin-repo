@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 
 from ... import PLUGIN_ID
+from ...core.jobs import has_job
 from ...services import scrapers
 from .. import db, fields
 from .pool import Pool, asset_path
@@ -64,7 +65,8 @@ def lookup(conn, plugin_dir, url):
     if not row:
         return ""
     rel_path = row[0] or ""
-    if not rel_path or not os.path.exists(asset_path(plugin_dir, rel_path)):
+    path = asset_path(plugin_dir, rel_path)
+    if not path or not os.path.exists(path):
         conn.execute(
             "DELETE FROM trailer_files WHERE source_url=?", (url,)
         )
@@ -206,7 +208,7 @@ def _links(conn, endpoint, scene_id):
     ).fetchone()
     if row is None:
         return None
-    return fields.url_list(json.loads(row[0] or "[]"), fields.MAX_URLS)
+    return fields.url_list(json.loads(row[0] or "[]"))
 
 
 def _resolve(conn, payload, plugin_dir):
@@ -238,18 +240,12 @@ def _trailer_job_active(stash):
 
     Stash's own queue is the only signal that a transfer is still alive once
     its progress stops moving: cancelling a job kills the process, and the row
-    it was writing stays `downloading`.
+    it was writing stays `downloading`. A queued job counts: the manager runs
+    one ready job at a time.
     """
     if stash is None:
         return None
-    try:
-        for job in stash.job_queue():
-            description = str((job or {}).get("description") or "")
-            if description.endswith(": Trailer"):
-                return True
-    except Exception:  # noqa: BLE001 - an unreadable queue is not a dead task
-        return None
-    return False
+    return has_job(stash, "Trailer")
 
 
 def ensure(conn, payload, plugin_dir=None, stash=None):

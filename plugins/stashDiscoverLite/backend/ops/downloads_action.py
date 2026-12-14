@@ -25,7 +25,9 @@ def run(ctx):
         raise ValueError("unknown download action: {}".format(action))
     delete_files = ctx.raw_arg("delete_files", False) is True
 
-    conn = db.connect(db.db_path(ctx.plugin_dir))
+    conn = db.connect(
+        db.db_path(ctx.plugin_dir), page_cache_mb=db.SMALL_CACHE_MB
+    )
     try:
         schema.ensure_schema(conn)
         row = downloads.get(conn, scene_key)
