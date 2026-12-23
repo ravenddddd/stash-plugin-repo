@@ -1,0 +1,28 @@
+mangaTools
+Copyright (C) 2026 ravenddddd (mangaTools)
+
+License: AGPL-3.0-only (see LICENSE and LICENSES/AGPL-3.0-only.txt)
+
+The combined work is distributed under the GNU Affero General Public License,
+version 3. It includes this plugin's original code, the copies under
+src/native/, and the settings stylesheet rules copied from Stash. Portions
+adapted from StPageFlip remain under the MIT licence, whose text and copyright
+notice are retained in LICENSES/MIT.txt; that licence is not an alternative
+licence for the combined work.
+
+Third-party components:
+
+- Stash (https://github.com/stashapp/stash), revision
+  75b77a43143949991b9298c8727a349e92339368 (2026-12-13): the user-interface
+  code under src/native/ and settings stylesheet rules in src/styles/settings.css
+  are derived from it, under AGPL-3.0. Each copied file keeps a header naming
+  its origin; changes are limited to import paths and small shims for the
+  plugin runtime.
+- StPageFlip 2.0.7 (https://github.com/Nodlik/StPageFlip), Copyright (c) 2020
+  Nodlik: the page-turn sheet and layout model in
+  src/features/lightbox/animation/page-curl.ts are adapted from it, under the
+  MIT licence. The notice is retained in LICENSES/MIT.txt and in the source
+  file header.
+- Built-in shop favicons under assets/shops/ are the favicons of their
+  respective shops and are used only to identify links to those shops. All
+  trademarks remain the property of their owners.

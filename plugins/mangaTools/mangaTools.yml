@@ -1,0 +1,64 @@
+# Manga Tools — one plugin for managing a manga library in Stash and reading it.
+#
+# The plugin ID comes from this file's name (mangaTools), not from a config
+# field. Paths under ui.javascript are relative to this file and are loaded in
+# array order. There is only one entry: the bundled output of src/mangaTools.tsx,
+# the two halves of the plugin and the modules they share inlined into it by
+# esbuild (see build.mjs), so there is no load order to get wrong.
+#
+# Settings live in Stash's plugin configuration: the settings page writes the
+# plugin's own keys, and the lightbox options panel writes the reader's, as one
+# JSON string under `readerSettings` so every browser reads the same way. Schema
+# and defaults are in src/core/settings/settings.json; see
+# src/core/settings/reader.ts.
+name: Manga Tools
+description: Manga library tools for Stash, with fields, shop links, chapters, physical-page reading and a configurable single, double or scroll reader.
+# Shown as the link button beside the plugin in Settings → Plugins.
+url: https://github.com/ravenddddd/mangaTools
+version: 1.0.0
+ui:
+  javascript:
+    - mangaTools.js
+  css:
+    # One stylesheet, beside one script: the build concatenates the partials
+    # under src/styles/ in the order src/styles/index.css names them, and fails
+    # if this entry and its own name disagree.
+    - mangaTools.css
+  # The things this plugin serves that are not code: the favicon of each shop the
+  # link list can recognise, shop icons uploaded through the Python backend into
+  # `assets/shops/`, and the field icons uploaded into `assets/icons/`. Stash
+  # serves this directory at /plugin/{pluginId}/assets/<path>, so
+  # `assets/shops/x.ico` is fetched from /plugin/mangaTools/assets/shops/x.ico.
+  #
+  # The plugin's own five icons — the mark, the two states of the original text,
+  # the two of censorship — are Font Awesome names or uploaded SVGs referenced as
+  # `asset:icons/...`.
+  #
+  # `build.mjs` copies the repository's `assets` directory under this mapping;
+  # uploaded files survive an update from the same package source because Stash
+  # removes only the files the previous manifest listed.
+  assets:
+    /: assets
+
+# The plugin's own backend: a Python process Stash runs for its tasks.
+#
+# A task (`mode: task`) runs in Stash's job queue, so a library-wide write of
+# hundreds of galleries outlives the tab that started it, can be cancelled from
+# the Tasks page and leaves a log behind — see backend/ops/tasks.py.
+#
+# The defaults are what a run started from Settings → Tasks gets: the mode the
+# plugin dispatches on (Stash adds none of its own to a raw task's arguments),
+# every field, and a dry run — a task with no dialog in front of it must not clear
+# a library the first time somebody presses its button. The plugin's own dialog
+# passes its own arguments and is not bound by these.
+interface: raw
+exec:
+  - python
+  - "{pluginDir}/mangaTools.py"
+tasks:
+  - name: Survey the plugin's fields
+    description: Counts the galleries carrying each of this plugin's fields. Running it from here removes nothing.
+    defaultArgs:
+      mode: task
+      fields: all
+      dryRun: "true"
