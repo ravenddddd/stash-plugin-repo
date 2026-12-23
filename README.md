@@ -29,6 +29,7 @@ plugin, change its source and let this rebuild:
 | Plugin | Source |
 |---|---|
 | stashDiscoverLite | https://github.com/ravenddddd/stashDiscoverLite |
+| mangaTools | https://github.com/ravenddddd/mangaTools |
 
 The workflow lists the sources it builds, one per line, in its `SOURCES`
 variable. Adding a plugin is a line there and nothing else — the last path
