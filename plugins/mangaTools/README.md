@@ -10,14 +10,15 @@ and replaces its lightbox with a configurable reader.
   available on the gallery edit page, the details panel and the bulk edit
   dialog, and work with Stash's native filter dialog, sidebar filters and
   filter tags.
-- **Reader.** For galleries marked as manga, replace Stash's lightbox with a
-  reader offering single-page, double-page and continuous-scroll modes, a
-  progress bar with chapter marks, and keyboard, wheel and touch controls.
-  Related upstream requests include
+- **Reader.** Choose whether this plugin's lightbox replaces Stash's for
+  galleries marked as manga, all galleries or none. Only gallery lightboxes
+  are affected; image lightboxes stay with Stash. It offers single-page,
+  double-page and continuous-scroll modes, a progress bar with chapter marks,
+  and keyboard, wheel and touch controls. Related upstream requests include
   [stashapp/stash#4640](https://github.com/stashapp/stash/issues/4640).
-- **Chapters.** Take over the Chapters tab to create, rename, move, delete and
-  bulk-create chapters. Chapters are stored in the plugin's own custom field
-  without modifying Stash's chapter rows.
+- **Chapters.** On manga galleries, take over the Chapters tab to create,
+  rename, move, delete and bulk-create chapters. Chapters are stored in the
+  plugin's own custom field without modifying Stash's chapter rows.
 - **Allow duplicate images.** Show every image file separately in the Images
   tab and the reader, so duplicate images appear in their original positions.
   Related upstream requests include
