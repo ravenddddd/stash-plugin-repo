@@ -232,6 +232,19 @@ svg.manga-tools-slot-icon {
 }
 
 /*
+ * On touch screens Stash always shows its preview magnifier in the cover's
+ * bottom-right corner (`.preview-button`: a 3em icon in a padded button, 4.5rem
+ * wide). The badge keeps its bottom edge and steps one 0.5rem gap left of that
+ * box so the two never cover each other.
+ */
+
+@media (hover: none), (pointer: coarse) {
+  .manga-tools-badge {
+    right: 5rem;
+  }
+}
+
+/*
  * The text chip, used whenever the badge has no flag to draw. Two cases, which
  * look the same but are not the same thing:
  *
@@ -2171,6 +2184,14 @@ button.minimal.manga-tools-manga-toggle.is-manga {
   width: 7.25rem;
 }
 
+/* The header and footer mode names are sentences rather than single words, so
+   their selects take more of the row than the wheel's. */
+
+.manga-reader-chrome .manga-reader-settings .manga-reader-select.is-wide {
+  flex: 0 0 12rem;
+  width: 12rem;
+}
+
 .manga-reader-settings .custom-range {
   margin: 0;
 }
@@ -2253,9 +2274,13 @@ button.minimal.manga-tools-manga-toggle.is-manga {
  * the picture. The row is the height of something to aim at, not the height of paint.
  */
 
+.Lightbox.manga-reader-takeover {
+  --manga-reader-progress-height: 18px;
+}
+
 .manga-reader-progress {
   flex-shrink: 0;
-  height: 18px;
+  height: var(--manga-reader-progress-height, 18px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2454,13 +2479,22 @@ button.minimal.manga-tools-manga-toggle.is-manga {
   --manga-reader-progress-width: 16px;
 }
 
+/*
+ * The element reaches both edges of the lightbox while the padding keeps the
+ * track itself 18px in from each. That makes the bar's hit box span the full
+ * height, so a pointer near the top or bottom edge still counts as being on the
+ * bar instead of summoning the header or footer over its ends.
+ */
+
 .manga-reader-progress.is-vertical {
   position: absolute;
   right: var(--manga-reader-progress-gap);
-  top: 18px;
-  bottom: 18px;
+  top: 0;
+  bottom: 0;
   width: var(--manga-reader-progress-width);
   height: auto;
+  padding: 18px 0;
+  box-sizing: border-box;
   z-index: 5;
 }
 
@@ -2635,8 +2669,12 @@ button.minimal.manga-tools-manga-toggle.is-manga {
     padding-top: env(safe-area-inset-top);
   }
 
+  .Lightbox.manga-reader-takeover {
+    --manga-reader-progress-height: 28px;
+  }
+
   .manga-reader-progress {
-    height: 28px;
+    height: var(--manga-reader-progress-height, 28px);
   }
 
   .manga-reader-progress-track {
@@ -2646,6 +2684,17 @@ button.minimal.manga-tools-manga-toggle.is-manga {
   .manga-reader-position-scrolling {
     --manga-reader-progress-width: 32px;
   }
+}
+
+/*
+ * Reserves the page scrollbar gutter while Stash's lightbox hides it; see
+ * scrollbar-gutter.ts.
+ */
+
+body.manga-reader-scrollbar {
+  /* biome-ignore lint/complexity/noImportantStyles: beats a theme's own body
+     padding while the lightbox is open */
+  padding-right: var(--manga-reader-scrollbar-width, 0px) !important;
 }
 
 /*
@@ -2721,12 +2770,77 @@ button.minimal.manga-tools-manga-toggle.is-manga {
 }
 
 /* The page-curl overlay sits on the lightbox so its top-lift headroom clears
-   this clip; keep the header's controls above that band. */
+   this clip; keep the header's controls above that band. Above the chevrons
+   too: they are `z-index: 1045` in Stash's stylesheet, and this is also what
+   lets the settings panel take clicks where it hangs over the right arrow. */
 
 .Lightbox.manga-reader-takeover .Lightbox-header {
   position: relative;
-  z-index: 6;
+  z-index: 1048;
 }
+
+/*
+ * The header and footer modes.
+ *
+ * `reserve` keeps the bar in the flex column and hides only its contents, so the
+ * picture area never changes size. `overlay` takes the bar out of the flow so
+ * the picture area grows behind it. The `-off` class means the bar is hidden
+ * until hovered or tapped, and applies only to the two hover modes.
+ */
+
+.manga-reader-header-overlay .Lightbox-header.manga-reader-chrome {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.manga-reader-header-overlay.manga-reader-header-off .manga-reader-chrome,
+.manga-reader-header-reserve.manga-reader-header-off .manga-reader-chrome > *,
+.manga-reader-footer-overlay.manga-reader-footer-off .Lightbox-footer,
+.manga-reader-footer-reserve.manga-reader-footer-off .Lightbox-footer > * {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.manga-reader-header-overlay:not(.manga-reader-header-off)
+  .manga-reader-chrome {
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0));
+}
+
+.Lightbox.manga-reader-footer-overlay .Lightbox-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1046;
+  padding-bottom: calc(
+    var(--manga-reader-progress-height, 18px) +
+    env(safe-area-inset-bottom, 0px)
+  );
+}
+
+/* The scrolling column's bar runs down its side, not in a row at the bottom. */
+
+.manga-reader-position-scrolling.manga-reader-footer-overlay .Lightbox-footer {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.manga-reader-footer-overlay:not(.manga-reader-footer-off) .Lightbox-footer {
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0));
+}
+
+.Lightbox.manga-reader-footer-hidden .Lightbox-footer {
+  display: none;
+}
+
+/*
+ * The progress bar keeps its own row in every footer mode and is not moved for
+ * them. A hidden footer leaves the row reserved; an overlapping footer covers it,
+ * so the bar sits behind the footer until the pointer enters its area and puts
+ * the footer away.
+ */
 
 /*
  * And the next-page chevron steps inboard of it.
@@ -2780,15 +2894,16 @@ button.minimal.manga-tools-manga-toggle.is-manga {
      halves; its own stylesheet gives the right-hand group a 100px left margin, which
      is a desktop's spacing and, with a 44px close button beside it, left the name a
      few characters wide. A long Japanese title wrapped to four lines and shoved the
-     counter down beside it. The margin goes, the left spacer stops taking half the
-     row, and the name is one line with an ellipsis — the full name is in the chapter
-     menu, one tap away. */
+     counter down beside it. The margin goes, both side groups shrink to their
+     controls so the indicator takes the whole gap between them, and the name is one
+     line with an ellipsis — the full name is in the chapter menu, one tap away. */
 
   .manga-reader-chrome .Lightbox-header-options {
     margin-left: 0;
   }
 
-  .manga-reader-chrome .Lightbox-header-left-spacer {
+  .manga-reader-chrome .Lightbox-header-left-spacer,
+  .manga-reader-chrome .Lightbox-header-right {
     flex: 0 0 auto;
   }
 
@@ -2806,6 +2921,18 @@ button.minimal.manga-tools-manga-toggle.is-manga {
     height: auto;
     min-height: 3.25rem;
     padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .Lightbox.manga-reader-footer-overlay .Lightbox-footer {
+    padding-bottom: calc(
+      var(--manga-reader-progress-height, 28px) +
+      env(safe-area-inset-bottom, 0px)
+    );
+  }
+
+  .manga-reader-position-scrolling.manga-reader-footer-overlay
+    .Lightbox-footer {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
   .Lightbox.manga-reader-takeover .Lightbox-footer-center {
@@ -2835,6 +2962,24 @@ button.minimal.manga-tools-manga-toggle.is-manga {
   .Lightbox.manga-reader-takeover .Lightbox-nav {
     display: none;
   }
+}
+
+/*
+ * When the footer is not part of the flex column, nothing above it carries the
+ * bottom safe-area inset on a phone. The reserved progress row, or the picture
+ * area in the scrolling column, leaves that inset free at the bottom.
+ */
+
+.Lightbox.manga-reader-footer-overlay .manga-reader-progress:not(.is-vertical),
+.Lightbox.manga-reader-footer-hidden .manga-reader-progress:not(.is-vertical) {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.Lightbox.manga-reader-position-scrolling.manga-reader-footer-overlay
+  .Lightbox-display,
+.Lightbox.manga-reader-position-scrolling.manga-reader-footer-hidden
+  .Lightbox-display {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 /*

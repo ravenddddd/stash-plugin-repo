@@ -15,7 +15,7 @@ name: Manga Tools
 description: Manage manga galleries. It adds manga fields and other gallery tools to Stash, and replaces its lightbox with a configurable reader.
 # Shown as the link button beside the plugin in Settings → Plugins.
 url: https://github.com/ravenddddd/mangaTools
-version: 1.1.0
+version: 1.2.0
 ui:
   javascript:
     - mangaTools.js
