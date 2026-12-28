@@ -1708,6 +1708,7 @@ button.minimal.manga-tools-manga-toggle.is-manga {
   height: 100%;
   max-width: 50%;
   flex: 0 1 auto;
+  position: relative;
 }
 
 /* A single page takes the middle of the screen on its own */
@@ -1759,6 +1760,70 @@ button.minimal.manga-tools-manga-toggle.is-manga {
 }
 
 /*
+ * Scale up to fit on the screen modes: filling the page box lets a smaller image
+ * grow, while contain keeps its aspect ratio and the box stays the fit size.
+ */
+
+.manga-reader-spread.is-scale-up:not(.is-fit-width) .manga-reader-page img {
+  height: 100%;
+  width: 100%;
+}
+
+/*
+ * Fit width: a single page fills the row, a pair shares it evenly. Without Scale up
+ * the page keeps its own pixel width, capped by the slot it is in.
+ */
+
+.manga-reader-spread.is-fit-width .manga-reader-page {
+  flex: 0 1 auto;
+  height: auto;
+  max-width: 100%;
+  width: var(--page-width, auto);
+}
+
+.manga-reader-spread.is-fit-width:not(.is-single) .manga-reader-page {
+  max-width: 50%;
+}
+
+.manga-reader-spread.is-fit-width .manga-reader-page img {
+  height: auto;
+  max-height: none;
+  width: 100%;
+}
+
+.manga-reader-spread.is-fit-width.is-scale-up .manga-reader-page {
+  flex: 1 1 0;
+  max-width: none;
+  width: auto;
+}
+
+.manga-reader-spread.is-fit-width.is-scale-up.is-single.is-side-left
+  .manga-reader-page,
+.manga-reader-spread.is-fit-width.is-scale-up.is-single.is-side-right
+  .manga-reader-page {
+  width: 100%;
+}
+
+/*
+ * Original: each page keeps its reported pixel width, even when wider or taller
+ * than the picture area.
+ */
+
+.manga-reader-spread.is-fit-original .manga-reader-page {
+  flex: 0 0 auto;
+  height: auto;
+  max-width: none;
+  width: var(--page-width, auto);
+}
+
+.manga-reader-spread.is-fit-original .manga-reader-page img {
+  height: auto;
+  max-height: none;
+  max-width: none;
+  width: 100%;
+}
+
+/*
  * The same container the other two modes put a screen in, turned into a scroll box:
  * a row per page, in reading order, the width of the picture area rather than of a
  * screen. `display: flex` is the container's own in every mode — the mode changes
@@ -1770,27 +1835,7 @@ button.minimal.manga-tools-manga-toggle.is-manga {
 .manga-reader-spread.is-scroll {
   flex-direction: column;
   justify-content: flex-start;
-  /*
-   * Centred — and `safe`, which is a different thing the moment a row is wider than
-   * this box. Centring an item that overflows puts half of that overflow outside the
-   * *start* edge, and the start-side half is not in a scroll box's scrollable area:
-   * measured in Chrome, a 900px row in a 400px box gives a `scrollWidth` of 650 —
-   * the right-hand overflow only — so the left 250px of every page is out of reach
-   * of the scroll and of the drag alike. Nothing shows it at the size the pages fit
-   * at, which is the size the mode opens in: it begins with the first notch of zoom,
-   * which is the one thing this column does that a screen does not.
-   *
-   * `safe center` gives the centring up only when the item does not fit, and falls
-   * back to `start`: the whole page is in the range, and a row that fits is centred
-   * as it was. The plain `center` above it is what a browser that does not know the
-   * keyword keeps — this is what it was, not a second guess.
-   */
-  align-items: center;
-  /* biome-ignore lint/suspicious/noDuplicateProperties: the duplicate *is* the
-     point — a browser that does not know `safe` drops the second declaration and
-     keeps the first. See the note above. */
-  align-items: safe center;
-  gap: 2px;
+  align-items: flex-start;
   overflow-y: auto;
   /* Both ways, because a zoomed column is wider than the picture area — see the note
      on `zoom` in scroll.ts. At 1:1 there is nothing to the side and this costs
@@ -1807,6 +1852,26 @@ button.minimal.manga-tools-manga-toggle.is-manga {
 }
 
 /*
+ * The column's rows and pads sit inside one layer: the column itself scrolls, and
+ * auto-scroll moves this layer by the sub-pixel remainder of each step. The layer is
+ * a flex column in reading order, with rows centred.
+ *
+ * The layer's inline width comes from the whole column's widest row, with `100%` as
+ * the fallback and floor. Rows therefore never overflow the layer's start edge, so
+ * plain centring is enough and both sides stay in the scroll range.
+ */
+
+.manga-reader-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-width: 100%;
+  flex-shrink: 0;
+}
+
+/*
  * One page: as wide as the picture area allows, and no wider than its own pixels —
  * a page drawn wider than it was is a page made blurry — with the height its own
  * shape asks for. The reserved height is what keeps the column still while the
@@ -1814,11 +1879,11 @@ button.minimal.manga-tools-manga-toggle.is-manga {
  */
 
 .manga-reader-scroll-page {
+  position: relative;
   width: 100%;
   flex-shrink: 0;
   display: flex;
   justify-content: center;
-  background: #000;
 }
 
 /*
@@ -1840,6 +1905,55 @@ button.minimal.manga-tools-manga-toggle.is-manga {
   display: block;
   cursor: pointer;
   -webkit-user-drag: none;
+}
+
+/*
+ * Loading spinners. Each page box carries its own copied Stash LoadingIndicator
+ * while its image arrives, and a data-level one covers the display while a chunk
+ * or first screen is pending. Stash's LoadingIndicator fades in after 200ms, so
+ * cached and fast images never flash one. The image itself stays invisible until
+ * it loads: the reserved box (aspect-ratio on the row or page) keeps the spinner
+ * in place without a layout jump.
+ */
+
+.manga-reader-page img.is-loading,
+.manga-reader-scroll-page img.is-loading {
+  opacity: 0;
+}
+
+.manga-reader-page img.is-failed,
+.manga-reader-scroll-page img.is-failed {
+  visibility: hidden;
+}
+
+.manga-reader-loading,
+.manga-reader-page-spinner,
+.manga-reader-page-error {
+  align-items: center;
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+}
+
+/* The overlay centers the whole indicator, so drop Stash's page-top offset. */
+.manga-reader-loading .LoadingIndicator,
+.manga-reader-page-spinner .LoadingIndicator {
+  padding-top: 0;
+}
+
+.manga-reader-page-error {
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+}
+
+.manga-reader-page-error svg {
+  height: 20px;
+  opacity: 0.75;
+  width: 20px;
 }
 
 /*
@@ -2099,19 +2213,17 @@ button.minimal.manga-tools-manga-toggle.is-manga {
 }
 
 /*
- * A group's heading: Stash's own body colour and size.
- *
- * It was quieter than this — `$text-muted` at 12px — on the argument that a heading
- * over three controls is a signpost rather than a label. At this size and colour it is
- * a label, and what tells it apart from the rows under it is the letter-spacing (which
- * Stash's own `.sub-heading` does not have) and its place: a heading is followed by a
- * control rather than sharing its line with one.
+ * A group's heading and a row's label use the same type: Stash's own text colour and
+ * label size. The heading is set apart by its place above the controls and by the
+ * divider before its group.
  */
 
-.manga-reader-group-label {
+.manga-reader-group-label,
+.manga-reader-row-label {
+  margin: 0;
   color: #f5f8fa; /* Stash's $text-color */
+  /* Bootstrap's own label size, which is what Stash's settings rows use */
   font-size: 1rem;
-  letter-spacing: 0.06em;
 }
 
 .manga-reader-divider {
@@ -2137,9 +2249,6 @@ button.minimal.manga-tools-manga-toggle.is-manga {
 .manga-reader-row-label {
   flex: 1;
   min-width: 0;
-  margin: 0;
-  /* Bootstrap's own label size, which is what Stash's settings rows use */
-  font-size: 1rem;
 }
 
 /* The "?" beside the options heading; its note is a Bootstrap tooltip. */
@@ -2194,6 +2303,21 @@ button.minimal.manga-tools-manga-toggle.is-manga {
 
 .manga-reader-settings .custom-range {
   margin: 0;
+}
+
+/*
+ * Stash's range thumb is `#394b59`, which is the popover's own background, so
+ * inside this panel the handle vanishes into the surface behind it. Take the
+ * dark fill the segmented control above it sits in (`rgba(16, 22, 26, 0.3)`
+ * over that same popover) instead, and leave the track as Stash draws it.
+ */
+
+.manga-reader-settings .custom-range::-webkit-slider-thumb {
+  background: #2f3b47;
+}
+
+.manga-reader-settings .custom-range::-moz-range-thumb {
+  background: #2f3b47;
 }
 
 /*
@@ -2293,7 +2417,7 @@ button.minimal.manga-tools-manga-toggle.is-manga {
  * bar is one of the things that wakes it; `pointer-events: none` would leave it
  * unreachable with a hand. Where the bar has its own row between the picture and
  * the footer this costs nothing. In the column it is an overlay: the fitted
- * width leaves it room (see `columnFitted` in scroll.ts), so at the size the
+ * width leaves it room (see `columnRowWidth` in scroll.ts), so at the size the
  * mode opens at it lies over the margin beside the page. Past that fit the pages
  * run under it, and a press there scrubs the book rather than panning the
  * column.
@@ -2861,6 +2985,16 @@ body.manga-reader-scrollbar {
 }
 
 /*
+ * The page arrows, when the reader has turned them off. `!important` because
+ * Stash's own button carries Bootstrap's `d-lg-block`, which is important too.
+ */
+
+.Lightbox.manga-reader-takeover.manga-reader-arrows-hidden .Lightbox-navbutton {
+  /* biome-ignore lint/complexity/noImportantStyles: beats Bootstrap's important d-lg-block */
+  display: none !important;
+}
+
+/*
  * The footer's left column: the O counter and the rating stars.
  *
  * Not this half's to offer — and not, in a lightbox that is reading a book, anything
@@ -2872,6 +3006,23 @@ body.manga-reader-scrollbar {
 
 .Lightbox.manga-reader-takeover .Lightbox-footer-left > * {
   display: none;
+}
+
+/*
+ * Stash pads the left and centre columns on the left only, and `flex: 1`'s zero
+ * basis lets that padding add to their width. The hidden left column keeps its
+ * padding, so the centre column is wider than the right and sits right of centre,
+ * and the centre's own left padding shifts its text again. Removing both paddings
+ * restores equal thirds and centres the name under the header and the picture.
+ */
+
+.Lightbox.manga-reader-takeover .Lightbox-footer-left {
+  padding-left: 0;
+}
+
+.Lightbox.manga-reader-takeover .Lightbox-footer-center {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 /*
@@ -2937,7 +3088,6 @@ body.manga-reader-scrollbar {
 
   .Lightbox.manga-reader-takeover .Lightbox-footer-center {
     min-width: 0;
-    padding-left: 0.5rem;
   }
 
   .Lightbox.manga-reader-takeover .Lightbox-footer-center > div {
@@ -2987,13 +3137,18 @@ body.manga-reader-scrollbar {
  * yet, hide Stash's loading indicator, native displays and footer. The lightbox
  * itself keeps its dark backdrop, so opening from a card preview never paints a
  * frame of Stash's own lightbox before the reader takes its place.
+ *
+ * Stash's busy indicator is a direct child of `.Lightbox`. The reader's copied
+ * LoadingIndicator sits inside its own `.manga-reader-loading` overlay and must
+ * stay visible through that wait.
  */
 
 .Lightbox.manga-reader-takeover:not(:has(.manga-reader-spread))
-:is(
-  .LoadingIndicator,
-  .Lightbox-display > :not(.manga-reader-spread),
-  .Lightbox-footer
-) {
+> .LoadingIndicator,
+.Lightbox.manga-reader-takeover:not(:has(.manga-reader-spread))
+  :is(
+    .Lightbox-display > :not(.manga-reader-spread):not(.manga-reader-loading),
+    .Lightbox-footer
+  ) {
   visibility: hidden;
 }
