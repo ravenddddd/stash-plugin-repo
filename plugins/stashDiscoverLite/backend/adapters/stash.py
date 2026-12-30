@@ -12,12 +12,14 @@ from .. import PLUGIN_ID
 
 # Stash's per-source request cap (0 means its default, 240) arrived in
 # 2026-10; an older host rejects the field, and the list still matters.
+# `plugins` rides along so a caller that needs both the boxes and the plugin
+# configuration pays one Stash round trip, not two.
 _BOX_QUERY = (
     "query{configuration{general{stashBoxes{name endpoint api_key"
-    " max_requests_per_minute}}}}"
+    " max_requests_per_minute}} plugins}}"
 )
 _BOX_QUERY_LEGACY = (
-    "query{configuration{general{stashBoxes{name endpoint api_key}}}}"
+    "query{configuration{general{stashBoxes{name endpoint api_key}} plugins}}"
 )
 
 
@@ -126,12 +128,11 @@ class StashApi:
             if "max_requests_per_minute" not in str(error):
                 raise
             data = self.graphql(_BOX_QUERY_LEGACY)
-        boxes = (
-            ((data.get("configuration") or {}).get("general") or {}).get(
-                "stashBoxes"
-            )
-            or []
-        )
+        configuration = data.get("configuration") or {}
+        if self._config is None:
+            plugins = configuration.get("plugins") or {}
+            self._config = plugins.get(PLUGIN_ID, {}) or {}
+        boxes = (configuration.get("general") or {}).get("stashBoxes") or []
         out = []
         for box in boxes:
             if not box.get("endpoint"):

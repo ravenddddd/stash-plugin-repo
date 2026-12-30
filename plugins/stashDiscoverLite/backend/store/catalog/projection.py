@@ -16,34 +16,58 @@ LIST_DETAIL_CHARS = 400
 # builds (999 by default before 3.32).
 
 
-_SELECT = (
-    "SELECT s.endpoint, s.box_scene_id, s.code, s.title,"
-    " s.release_date, s.duration, s.studio_id, s.studio_name, s.details,"
-    " s.production_date, s.director,"
-    " s.images_json, s.urls_json, s.tags_json,"
-    " s.shots_status,"
-    " COALESCE(f.rel_path, '') AS cover_local,"
-    " COALESCE(bs.image, '') AS studio_image,"
-    " COALESCE(fs.rel_path, '') AS studio_image_local"
-    " FROM scenes s"
-    " LEFT JOIN image_files f ON f.source_url = s.cover_url"
-    " LEFT JOIN box_studios bs ON bs.endpoint = s.endpoint"
-    "  AND bs.box_studio_id = s.studio_id"
-    " LEFT JOIN image_files fs ON fs.source_url = bs.image"
-)
+_SELECT_COLUMNS = """
+    SELECT s.endpoint,
+           s.box_scene_id,
+           s.code,
+           s.title,
+           s.release_date,
+           s.duration,
+           s.studio_id,
+           s.studio_name,
+           s.details,
+           s.production_date,
+           s.director,
+           s.images_json,
+           s.urls_json,
+           s.tags_json,
+           s.shots_status,
+           COALESCE(f.rel_path, '') AS cover_local,
+           COALESCE(bs.image, '') AS studio_image,
+           COALESCE(fs.rel_path, '') AS studio_image_local
+"""
+
+_SELECT_JOINS = """
+    LEFT JOIN image_files f ON f.source_url = s.cover_url
+    LEFT JOIN box_studios bs
+      ON bs.endpoint = s.endpoint
+     AND bs.box_studio_id = s.studio_id
+    LEFT JOIN image_files fs ON fs.source_url = bs.image
+"""
+
+_SELECT = f"""
+    {_SELECT_COLUMNS}
+    FROM scenes s
+    {_SELECT_JOINS}
+"""
 
 
-_SELECT_PERFORMERS = (
-    "SELECT sp.endpoint, sp.box_scene_id, sp.box_performer_id,"
-    " COALESCE(bp.name, ''), COALESCE(bp.image, ''), COALESCE(bp.gender, ''),"
-    " COALESCE(bp.birth_date, ''), COALESCE(bp.country, ''),"
-    " COALESCE(f.rel_path, '')"
-    " FROM scene_performers sp"
-    " LEFT JOIN box_performers bp"
-    "   ON bp.endpoint=sp.endpoint"
-    "  AND bp.box_performer_id=sp.box_performer_id"
-    " LEFT JOIN image_files f ON f.source_url = bp.image"
-)
+_SELECT_PERFORMERS = """
+    SELECT sp.endpoint,
+           sp.box_scene_id,
+           sp.box_performer_id,
+           COALESCE(bp.name, ''),
+           COALESCE(bp.image, ''),
+           COALESCE(bp.gender, ''),
+           COALESCE(bp.birth_date, ''),
+           COALESCE(bp.country, ''),
+           COALESCE(f.rel_path, '')
+    FROM scene_performers sp
+    LEFT JOIN box_performers bp
+      ON bp.endpoint = sp.endpoint
+     AND bp.box_performer_id = sp.box_performer_id
+    LEFT JOIN image_files f ON f.source_url = bp.image
+"""
 
 
 def _tags(row):
@@ -130,12 +154,12 @@ def _attach_performers(conn, scenes, endpoints):
         for start in range(0, len(ids), BATCH):
             chunk = ids[start:start + BATCH]
             marks = ",".join("?" for _ in chunk)
-            for item in conn.execute(
-                _SELECT_PERFORMERS
-                + " WHERE sp.endpoint=? AND sp.box_scene_id IN ({})".format(marks)
-                + " ORDER BY sp.box_scene_id, sp.box_performer_id",
-                [endpoint] + chunk,
-            ):
+            sql = f"""
+                {_SELECT_PERFORMERS}
+                WHERE sp.endpoint = ? AND sp.box_scene_id IN ({marks})
+                ORDER BY sp.box_scene_id, sp.box_performer_id
+            """
+            for item in conn.execute(sql, [endpoint] + chunk):
                 performer = {
                     "id": item[2],
                     "name": item[3],
@@ -193,11 +217,11 @@ def _attach_trend(conn, scenes):
         for start in range(0, len(ids), BATCH):
             chunk = ids[start:start + BATCH]
             marks = ",".join("?" for _ in chunk)
-            for scene_id, rank in conn.execute(
+            sql = (
                 "SELECT scene_id, rank FROM trend"
-                " WHERE endpoint = ? AND scene_id IN (" + marks + ")",
-                [endpoint, *chunk],
-            ):
+                f" WHERE endpoint = ? AND scene_id IN ({marks})"
+            )
+            for scene_id, rank in conn.execute(sql, [endpoint, *chunk]):
                 ranks[scene_id] = int(rank)
         for scene in group:
             rank = ranks.get(scene["id"])
@@ -225,11 +249,11 @@ def _icon_files(conn, urls):
     for start in range(0, len(wanted), BATCH):
         chunk = wanted[start:start + BATCH]
         marks = ",".join("?" for _ in chunk)
-        for source, rel_path in conn.execute(
+        sql = (
             "SELECT source_url, rel_path FROM image_files"
-            " WHERE source_url IN ({})".format(marks),
-            chunk,
-        ):
+            f" WHERE source_url IN ({marks})"
+        )
+        for source, rel_path in conn.execute(sql, chunk):
             if rel_path:
                 found[source] = rel_path
     return found

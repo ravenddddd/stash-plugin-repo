@@ -19,8 +19,13 @@ def replace(conn, rows):
     current = {
         (endpoint, box_id): (local_id, favorite)
         for endpoint, box_id, local_id, favorite in conn.execute(
-            "SELECT endpoint, box_performer_id, local_id, favorite"
-            " FROM performer_links"
+            """
+            SELECT endpoint,
+                   box_performer_id,
+                   local_id,
+                   favorite
+            FROM performer_links
+            """
         )
     }
     wanted = {}

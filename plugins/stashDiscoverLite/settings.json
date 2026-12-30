@@ -3,6 +3,7 @@
   "about": "Every plugin setting Stash stores under configuration.plugins.stashDiscoverLite. Read from both the bundle and the Python backend; it is the one place a key's type and default are written down. `configured` marks the provider switches whose unset answer is 'on when it was configured' rather than a fixed value.",
   "keys": {
     "sources": { "type": "json", "default": [] },
+    "sourceRateLimits": { "type": "json", "default": {} },
     "scraperBackend": { "type": "json", "default": {} },
     "downloadProfiles": { "type": "json", "default": [] },
     "overviewLayout": {
@@ -21,7 +22,7 @@
       "default": [
         { "kind": "preview", "enabled": true },
         { "kind": "wanted", "enabled": true },
-        { "kind": "ignored", "enabled": true },
+        { "kind": "hidden", "enabled": true },
         { "kind": "owned", "enabled": true },
         { "kind": "rank", "enabled": true }
       ]
@@ -140,6 +141,7 @@
     "whisparrMovieTagIds": { "type": "string", "default": "[]" },
     "whisparrGroupId": { "type": "string", "default": "" },
     "whisparrGroupName": { "type": "string", "default": "" },
-    "whisparrTagIds": { "type": "string", "default": "[]" }
+    "whisparrTagIds": { "type": "string", "default": "[]" },
+    "whisparrDownloadOnly": { "type": "bool", "default": false }
   }
 }

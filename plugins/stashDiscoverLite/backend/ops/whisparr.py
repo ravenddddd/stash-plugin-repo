@@ -23,6 +23,7 @@ from ..core.errors import PluginError
 from ..core.messages import message
 from ..services import downloads_poll, importer, path_marker
 from ..services.whisparr import client as whisparr_service
+from ..services.whisparr import mapping as whisparr_mapping
 from ..store import db, downloads, fields, schema
 from ..store.mirrors import owned as owned_mirror
 
@@ -31,33 +32,6 @@ DEFAULT_TIMEOUT = 8
 _HINTS = {
     "whisparr.versionUnsupported": "whisparr.versionUnsupportedHint",
 }
-
-
-def _roots(raw):
-    """The configured root → Stash path mappings, in their saved order.
-
-    The first one is the default the push uses; the rest exist so a file under
-    any Whisparr root can be translated back to a Stash path.
-    """
-    data = raw
-    if isinstance(raw, str):
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            data = []
-    if not isinstance(data, list):
-        return []
-    roots = []
-    for entry in data:
-        if not isinstance(entry, dict):
-            continue
-        root = str(entry.get("root") or "").strip()
-        stash_path = str(
-            entry.get("stashPath") or entry.get("stash_path") or ""
-        ).strip()
-        if root or stash_path:
-            roots.append({"root": root, "stash_path": stash_path})
-    return roots
 
 
 def _ids(raw):
@@ -89,11 +63,18 @@ def _values(ctx):
     roots = ctx.raw_arg("roots", None)
     if roots is None:
         roots = cfg.get("whisparrRoots")
+    download_only = ctx.raw_arg("download_only", None)
+    if download_only is None:
+        download_only = cfg.get("whisparrDownloadOnly")
     return {
         "url": pick("url", "whisparrUrl").strip(),
         "key": pick("api_key", "whisparrApiKey").strip(),
         "profile": pick("quality_profile_id", "whisparrQualityProfileId").strip(),
-        "roots": _roots(roots),
+        "roots": whisparr_mapping.parse_roots(roots),
+        "download_only": core_values.truthy(download_only),
+        "connection_only": core_values.truthy(
+            ctx.raw_arg("connection_only", None)
+        ),
     }
 
 
@@ -115,6 +96,18 @@ def _message(exc):
     detail = message(exc.code, **exc.params)
     hint_code = _HINTS.get(exc.code)
     return detail, message(hint_code) if hint_code else None
+
+
+def _ready(result, cfg, version, tested):
+    result["tested"] = tested
+    result["state"] = "ok"
+    result["detail"] = message(
+        "common.ready",
+        host=whisparr_service.host(cfg),
+        product="Whisparr",
+        version=version,
+    )
+    return result
 
 
 def test(ctx):
@@ -170,6 +163,8 @@ def test(ctx):
         )
         result["hint"] = message("whisparr.versionUnsupportedHint")
         return result
+    if values["connection_only"]:
+        return _ready(result, cfg, version, True)
     profile_ids = {str(entry["id"]) for entry in result["quality_profiles"]}
     if not values["profile"]:
         result["detail"] = message("whisparr.noProfile")
@@ -185,6 +180,7 @@ def test(ctx):
     root_paths = {entry["path"] for entry in result["root_folders"]}
     problems = []
     probeable = []
+    skipped_probe = False
 
     def problem(code, **params):
         problems.append(message(code, **params))
@@ -195,20 +191,27 @@ def test(ctx):
             result["hint"] = hint
         return result
 
+    download_only = values["download_only"]
     for entry in values["roots"]:
-        mapping = _mapping(ctx, entry["stash_path"])
+        mapping = _mapping(
+            ctx, "" if download_only else entry["stash_path"]
+        )
         row = {"root": entry["root"], **mapping}
         result["mappings"].append(row)
         if not entry["root"]:
             problem("whisparr.mappingRootMissing", path=entry["stash_path"])
-        elif not entry["stash_path"]:
+        elif not download_only and not entry["stash_path"]:
             problem("whisparr.mappingMissing", root=entry["root"])
+        elif entry["root"] not in root_paths and download_only:
+            problem("whisparr.rootFolderUnknownBare", root=entry["root"])
         elif entry["root"] not in root_paths:
             problem(
                 "whisparr.rootFolderUnknown",
                 root=entry["root"],
                 path=entry["stash_path"],
             )
+        elif download_only:
+            continue
         elif not mapping["exists"]:
             problem(
                 "whisparr.mappingMissingPath",
@@ -221,63 +224,57 @@ def test(ctx):
                 root=entry["root"],
                 path=mapping["path"],
             )
-        else:
+        elif entry["probe"]:
             probeable.append(row)
+        else:
+            skipped_probe = True
 
-    skip_probe = core_values.truthy(ctx.raw_arg("skip_test", ""))
-
-    if not skip_probe:
-        for mapping in probeable:
-            try:
-                visible, _, write_error = path_marker.probe(
-                    mapping["path"],
-                    lambda root=mapping["root"]: whisparr_service.filesystem_names(
-                        cfg, root, timeout=timeout
-                    ),
-                )
-            except PluginError as exc:
-                problem(
-                    "whisparr.mappingProbeFailed",
-                    root=mapping["root"],
-                    path=mapping["path"],
-                )
-                detail, hint = _message(exc)
-                return fail_problems(hint or detail)
-            if write_error:
-                problem(
-                    "whisparr.mappingNoWrite",
-                    root=mapping["root"],
-                    path=mapping["path"],
-                )
-            elif not visible:
-                problem(
-                    "whisparr.mappingNotVisible",
-                    root=mapping["root"],
-                    path=mapping["path"],
-                )
+    for mapping in probeable:
+        try:
+            visible, _, write_error = path_marker.probe(
+                mapping["path"],
+                lambda root=mapping["root"]: whisparr_service.filesystem_names(
+                    cfg, root, timeout=timeout
+                ),
+            )
+        except PluginError as exc:
+            problem(
+                "whisparr.mappingProbeFailed",
+                root=mapping["root"],
+                path=mapping["path"],
+            )
+            detail, hint = _message(exc)
+            return fail_problems(hint or detail)
+        if write_error:
+            problem(
+                "whisparr.mappingNoWrite",
+                root=mapping["root"],
+                path=mapping["path"],
+            )
+        elif not visible:
+            problem(
+                "whisparr.mappingNotVisible",
+                root=mapping["root"],
+                path=mapping["path"],
+            )
 
     if problems:
         return fail_problems()
 
-    result["tested"] = not skip_probe
-    result["state"] = "ok"
-    result["detail"] = message(
-        "common.ready",
-        host=whisparr_service.host(cfg),
-        product="Whisparr",
-        version=version,
-    )
-    return result
+    return _ready(result, cfg, version, not skipped_probe)
 
 
 def _saved(cfg):
     return {
         "profile": str(cfg.get("whisparrQualityProfileId") or "").strip(),
-        "roots": _roots(cfg.get("whisparrRoots")),
+        "roots": whisparr_mapping.parse_roots(cfg.get("whisparrRoots")),
         "movie_tags": _ids(cfg.get("whisparrMovieTagIds")),
         "group_id": str(cfg.get("whisparrGroupId") or "").strip(),
         "group_name": str(cfg.get("whisparrGroupName") or "").strip(),
         "stash_tags": _ids(cfg.get("whisparrTagIds")),
+        "download_only": settings_service.flag(
+            cfg, "whisparrDownloadOnly", False
+        ),
     }
 
 
@@ -308,15 +305,26 @@ def _policy(saved):
     the file back to a Stash path, and the group and tags are the import
     actions configured beside it.
     """
+    if saved["download_only"]:
+        return {
+            "profile": "",
+            "pathFrom": "",
+            "pathTo": "",
+            "groupIds": "[]",
+            "tagIds": "[]",
+            "claimTag": "",
+            "importEnabled": False,
+        }
     root = saved["roots"][0]
     group_id = saved["group_id"]
     return {
         "profile": "",
         "pathFrom": root["root"],
         "pathTo": root["stash_path"],
-        "groupIds": json.dumps([group_id] if group_id else []),
+        "groupIds": "[]" if not group_id else json.dumps([group_id]),
         "tagIds": json.dumps(saved["stash_tags"]),
         "claimTag": "",
+        "importEnabled": True,
     }
 
 
@@ -361,7 +369,7 @@ def push(ctx):
         raise PluginError("whisparr.noProfile")
     if not saved["roots"] or not saved["roots"][0]["root"]:
         raise PluginError("whisparr.noRootFolder")
-    if not saved["roots"][0]["stash_path"]:
+    if not saved["download_only"] and not saved["roots"][0]["stash_path"]:
         raise PluginError(
             "whisparr.mappingMissing", root=saved["roots"][0]["root"]
         )
@@ -407,7 +415,11 @@ def push(ctx):
             # Whisparr already imported it; only the Stash side is left.
             movie_id = str(movie.get("id") or "")
             whisparr_service.ensure_tags(cfg, movie, saved["movie_tags"])
-            status = "importing" if settings_service.auto_scan(cfg) else "done"
+            status = (
+                "importing"
+                if settings_service.auto_scan(cfg) and policy["importEnabled"]
+                else "done"
+            )
             downloads.record(
                 conn,
                 scene_key,

@@ -1,4 +1,4 @@
-"""Decisions: ignored or wanted, one row per (kind, key).
+"""Decisions: hidden or wanted, one row per (kind, key).
 
 A decision belongs to one source's row (`<endpoint>:<box scene id>`, lower
 cased). There is no URL closure: the same release on another source is a
@@ -10,13 +10,13 @@ module only writes and lists.
 
 from . import db, fields
 
-KINDS = ("wanted", "ignored")
+KINDS = ("wanted", "hidden")
 
 
 def _kind(payload):
     kind = fields.text(payload, "kind").strip().lower()
     if kind not in KINDS:
-        raise ValueError("kind must be wanted or ignored")
+        raise ValueError("kind must be wanted or hidden")
     return kind
 
 
@@ -29,10 +29,10 @@ def _key(payload):
 def set_op(conn, payload, _plugin_dir=None):
     kind = _kind(payload)
     key = _key(payload)
-    other = "wanted" if kind == "ignored" else "ignored"
+    other = "wanted" if kind == "hidden" else "hidden"
     now = db.now_ms()
     with conn:
-        # Wanted and ignored answer the same question: the later one wins.
+        # Wanted and hidden answer the same question: the later one wins.
         conn.execute("DELETE FROM decisions WHERE kind=? AND key=?", (other, key))
         conn.execute(
             "INSERT INTO decisions(kind, key, created_at) VALUES(?, ?, ?)"

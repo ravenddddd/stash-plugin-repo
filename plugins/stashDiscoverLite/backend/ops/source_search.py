@@ -2,23 +2,23 @@
 
 The Discover page's search mode asks the source, not the catalog, so a film
 the plugin has never crawled — nobody subscribed to its performer, no studio
-page was opened — is still one query away. `searchScenes` is the source's own
-full-text search: every token is matched against the scene's title, code,
-date, performers and studio (aliases included), and one request answers both
-the count and the page.
+page was opened — is still one query away. It uses the allowed `queryScenes`
+scene query with either the `code` or the `title` criterion, chosen by `by`.
+One request answers both the count and the page.
 
-The source's answer is a relevance-ordered window of at most 100 rows. It is
+The source's answer is a date-ordered window of at most 100 rows. It is
 stored in the catalog like any other source page and remembered as a window
 (`search_window_rows`), so the pane's filters, order and pages are the same
 store read every other list uses: `catalog.scenes` restricted to the window's
 ids. A submitted term replaces the window; a filter, sort or page turn reads
-it, and a window the prune dropped falls back to a source search.
+it, and a window the prune dropped falls back to a source query.
 """
 
 from ..core.errors import PluginError
 from ..services.source import capabilities, queries, sources
 from ..services.source import client as box_service
 from ..store import catalog, fields, search_windows
+from ..store.sql import escape_like
 from . import mirrors
 
 # The source's per-page maximum, and the one-shot window the page draws from:
@@ -28,8 +28,7 @@ PER_PAGE = queries.PER_PAGE
 
 def _window_read(payload, endpoint, ids):
     """The store read's inputs for one window, with the page and order."""
-    sort = str(payload.get("sort") or "").strip().lower()
-    relevance = sort in ("", "relevance")
+    sort = str(payload.get("sort") or "").strip().lower() or "date"
     limit = payload.get("limit", PER_PAGE)
     if not isinstance(limit, int) or limit <= 0:
         limit = PER_PAGE
@@ -43,20 +42,18 @@ def _window_read(payload, endpoint, ids):
         "criteria": criteria if isinstance(criteria, dict) else {},
         "direction": payload.get("direction"),
         "seed": payload.get("seed"),
-        # The source's order is the window's rank, which the store does not
-        # know: the relevance branch reads the filtered set whole and slices
-        # it after ordering by id.
-        "sort": None if relevance else sort,
-        "offset": 0 if relevance else offset,
-        "limit": len(ids) if relevance else limit,
+        "sort": sort,
+        "offset": offset,
+        "limit": limit,
     }
-    return base, relevance, offset, limit
+    return base, offset, limit
 
 
 def run(conn, payload, plugin_dir=None, stash=None):
     payload = payload if isinstance(payload, dict) else {}
     endpoint = fields.part(payload, "endpoint")
-    term = fields.optional_text(payload.get("q"), 300).strip()
+    term = search_windows.normalize_term(payload.get("q"))
+    field = search_windows.normalize_by(payload.get("by"))
     if not term:
         return {
             "endpoint": endpoint,
@@ -71,10 +68,13 @@ def run(conn, payload, plugin_dir=None, stash=None):
     if box is None:
         raise PluginError("source.notConfigured")
 
+    # The field is part of the window identity: the same term searched by
+    # code and by title answers different rows.
+    term_key = search_windows.window_key(field, term)
     # A stored window answers filters, sorts and page turns without the
     # source, so the capability check belongs to the reads that ask it — a
     # blocked source must not take a local window read down with it.
-    window = search_windows.get(conn, endpoint, term)
+    window = search_windows.get(conn, endpoint, term_key)
     if payload.get("refresh") is True or window is None:
         cap = capabilities.ensure(conn, endpoint, box)
         if not cap or cap["status"] != capabilities.SUPPORTED:
@@ -82,7 +82,18 @@ def run(conn, payload, plugin_dir=None, stash=None):
                 "source.unavailable",
                 detail=capabilities.unavailable_detail(cap),
             )
-        page = box_service.search_scenes(box, term, per_page=PER_PAGE)
+        escaped = escape_like(term)
+        criteria = (
+            {"code": {"value": escaped, "modifier": "INCLUDES"}}
+            if field == "code"
+            else {"title": escaped}
+        )
+        scene_input = queries.scene_input(
+            "search", 1, PER_PAGE, criteria=criteria
+        )
+        page = box_service.scene_page(
+            box, scene_input, op="queryScenes.search"
+        )
         rows = [row for row in queries.catalog_rows(page) if row.get("id")]
         if rows:
             catalog.upsert(
@@ -91,7 +102,7 @@ def run(conn, payload, plugin_dir=None, stash=None):
         window = search_windows.save(
             conn,
             endpoint,
-            term,
+            term_key,
             int(page.get("count") or 0),
             [row["id"] for row in rows],
         )
@@ -100,15 +111,9 @@ def run(conn, payload, plugin_dir=None, stash=None):
     # The window read applies the library half and the ignored-entity
     # decisions from the same mirrors every other list reads.
     mirrors.refresh_read(conn, payload, plugin_dir, stash=stash)
-    read, relevance, offset, limit = _window_read(payload, endpoint, ids)
+    read, offset, limit = _window_read(payload, endpoint, ids)
     result = catalog.scenes(conn, read, plugin_dir)
     scenes = result.get("scenes") or []
-    if relevance:
-        # The source's relevance order: the window's rank, restored over the
-        # filtered set before the page is sliced.
-        by_id = {str(card.get("id")): card for card in scenes}
-        ordered = [by_id[scene_id] for scene_id in ids if scene_id in by_id]
-        scenes = ordered[offset:offset + limit]
     from . import local_covers
 
     local_covers.attach(stash, scenes)
@@ -122,4 +127,5 @@ def run(conn, payload, plugin_dir=None, stash=None):
         "offset": offset,
         "limit": limit,
         "scenes": scenes,
+        "window_at": int(window["at"] or 0),
     }

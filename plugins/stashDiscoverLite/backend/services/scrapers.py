@@ -200,6 +200,48 @@ def match_rule(rule, urls):
     return None
 
 
+def manual_link_allowed(plugin_dir, link):
+    """Whether a caller-supplied link is a public page one rule names.
+
+    The rules' match patterns are deliberately loose (a link from the box is
+    trusted to carry the source's page), so a manual link has to prove its
+    host is the rule's own domain before a `page` request may fetch it. Every
+    rule's page pattern starts at the matched host, so the match has to begin
+    inside the host part, at its start or after a dot.
+    """
+    url = str(link or "").strip()
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").strip(".").lower()
+    if not host:
+        return False
+    lower = url.lower()
+    scheme_end = lower.find("://")
+    if scheme_end < 0:
+        return False
+    host_start = lower.find(host, scheme_end + 3)
+    if host_start < 0:
+        return False
+    host_end = host_start + len(host)
+    for rule in load_rules(plugin_dir or ""):
+        for pattern in _patterns(rule):
+            found = pattern.search(url)
+            if not found:
+                continue
+            start = found.start()
+            if not (host_start <= start < host_end):
+                continue
+            if start > host_start and lower[start - 1] != ".":
+                continue
+            if host.endswith(lower[start:host_end]):
+                return True
+    return False
+
+
 def _patterns(rule):
     """The rule's `match` patterns, compiled once per process."""
     key = tuple(str(pattern) for pattern in rule.get("match") or [])

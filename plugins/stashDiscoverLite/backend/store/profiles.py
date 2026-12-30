@@ -82,9 +82,19 @@ def load(conn, endpoint, performer_id):
     """The stored basics, the extra profile and when it was fetched."""
     performer_id = fields.entity_key(performer_id)
     row = conn.execute(
-        "SELECT box_performer_id, name, image, gender, birth_date,"
-        " aliases_json, country, profile_json, profile_at"
-        " FROM box_performers WHERE endpoint=? AND box_performer_id=?",
+        """
+        SELECT box_performer_id,
+               name,
+               image,
+               gender,
+               birth_date,
+               aliases_json,
+               country,
+               profile_json,
+               profile_at
+        FROM box_performers
+        WHERE endpoint = ? AND box_performer_id = ?
+        """,
         (endpoint, performer_id),
     ).fetchone()
     if not row:
@@ -178,8 +188,15 @@ def load_studio(conn, endpoint, studio_id):
     """The stored studio, with its profile merged in."""
     studio_id = fields.entity_key(studio_id)
     row = conn.execute(
-        "SELECT box_studio_id, name, image, profile_json, profile_at"
-        " FROM box_studios WHERE endpoint=? AND box_studio_id=?",
+        """
+        SELECT box_studio_id,
+               name,
+               image,
+               profile_json,
+               profile_at
+        FROM box_studios
+        WHERE endpoint = ? AND box_studio_id = ?
+        """,
         (endpoint, studio_id),
     ).fetchone()
     if not row:
@@ -266,8 +283,14 @@ def load_tag(conn, endpoint, tag_id):
     """The stored tag, with its profile merged in."""
     tag_id = fields.entity_key(tag_id)
     row = conn.execute(
-        "SELECT box_tag_id, name, profile_json, profile_at"
-        " FROM box_tags WHERE endpoint=? AND box_tag_id=?",
+        """
+        SELECT box_tag_id,
+               name,
+               profile_json,
+               profile_at
+        FROM box_tags
+        WHERE endpoint = ? AND box_tag_id = ?
+        """,
         (endpoint, tag_id),
     ).fetchone()
     if not row:

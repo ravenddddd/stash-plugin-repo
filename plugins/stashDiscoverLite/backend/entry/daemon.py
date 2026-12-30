@@ -59,8 +59,8 @@ sys.path[:] = _without_script_dir(sys.path)
 if _PLUGIN_DIR not in sys.path:
     sys.path.insert(0, _PLUGIN_DIR)
 
-from backend import MANIFEST, PLUGIN_ID  # noqa: E402 - after the path fix
-from backend.core import values  # noqa: E402
+from backend import PLUGIN_ID  # noqa: E402 - after the path fix
+from backend.core import values, version  # noqa: E402
 from backend.core.daemon_files import (  # noqa: E402
     HEARTBEAT_SECONDS,
     HEARTBEATS,
@@ -87,20 +87,6 @@ DOWNLOAD_ERROR_SECONDS = 30
 # only removes files older than `backups.SWEEP_MS`, so checking often is cheap
 # but unnecessary on every short slice.
 BACKUP_SWEEP_SECONDS = 60
-
-
-def read_version(plugin_dir):
-    """The version line of the manifest, without a YAML dependency."""
-    try:
-        with open(
-            os.path.join(plugin_dir, MANIFEST), "r", encoding="utf-8"
-        ) as handle:
-            for line in handle:
-                if line.strip().startswith("version:"):
-                    return line.split(":", 1)[1].strip()
-    except OSError:
-        return ""
-    return ""
 
 
 def _ctx(runtime, plugin_dir):
@@ -460,7 +446,7 @@ def run(runtime_path, sleep=time.sleep):
         while not stopping["value"]:
             if control and os.path.exists(control):
                 break
-            current = read_version(plugin_dir)
+            current = version.read_version(plugin_dir)
             if current and runtime.get("version") and current != runtime["version"]:
                 # The plugin directory was replaced by an update; this process is
                 # running code that no longer exists on disk.

@@ -885,7 +885,33 @@ button.sdl-state-btn.is-off { color: rgba(191, 204, 214, 0.5); }
   margin: 0;
 }
 
-.sdl-dialog-acts .sdl-refresh-btn { margin-right: auto; }
+.sdl-dialog-acts .sdl-refresh-split { margin-right: auto; }
+
+.sdl-refresh-split { display: inline-flex; }
+
+.sdl-refresh-split .sdl-refresh-btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.sdl-refresh-more { display: inline-flex; }
+
+.sdl-refresh-split .sdl-refresh-caret {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 1px solid rgba(0, 0, 0, 0.25);
+  padding: 0 6px;
+  line-height: 1;
+}
+
+.sdl-refresh-split .sdl-refresh-caret::after { display: none; }
+
+.sdl-refresh-more .dropdown-menu {
+  min-width: 0;
+  left: auto;
+  right: 0;
+  white-space: nowrap;
+}
 
 /* The local-scene menu in the action row: Stash's `scene-select-*` rows need
    room for the screenshot and the title, and Bootstrap's item defaults would
@@ -906,17 +932,19 @@ button.sdl-state-btn.is-off { color: rgba(191, 204, 214, 0.5); }
 
 .sdl-dialog-acts .btn { justify-content: center; }
 
-/* The wide row pushes the rest away from the refresh; in the grid every cell
-   is equal, and that auto margin would keep this one at content width. */
-.sdl-dialog-acts .sdl-refresh-btn { margin-right: 0; }
+/* The split spans its grid cell; let the label take the remaining width and
+   keep the caret at its own, matching the other full-width buttons. */
+.sdl-dialog-acts .sdl-refresh-split { margin-right: 0; }
+
+.sdl-dialog-acts .sdl-refresh-split .sdl-refresh-btn { flex: 1 1 auto; }
 
 .sdl-scene-dialog .modal-dialog { margin: 0; max-width: 100%; }
 }
 
-/* The ignore action in the scene dialog and the performer panel: one look. */
-.sdl-ban-btn .sdl-dp-banico { display: inline-flex; }
+/* The hide action in the scene dialog and the performer panel: one look. */
+.sdl-hide-btn .sdl-dp-hideico { display: inline-flex; }
 
-.sdl-ban-btn .sdl-dp-banico svg { width: 13px; height: 13px; }
+.sdl-hide-btn .sdl-dp-hideico svg { width: 13px; height: 13px; }
 
 .sdl-dialog-section { display: flex; flex-direction: column; gap: 4px; }
 
@@ -1578,6 +1606,7 @@ body.sdl-dialog-metrics .Lightbox { z-index: 1075; }
 }
 
 .sdl-search-item-indexer,
+.sdl-search-item-age,
 .sdl-search-item-size,
 .sdl-search-item-seeders,
 .sdl-search-item-leechers {
@@ -2043,6 +2072,25 @@ a.sdl-source-count-ignored:hover { opacity: 1; }
 .sdl-source-counts { display: none; }
 }
 
+/* The per-source request-limit dialog: one row per configured source, with
+   the name and endpoint on the left and the numeric cap on the right. The
+   validation message sits under both columns. */
+.sdl-rate-row {
+  align-items: center;
+  border-bottom: 1px solid var(--sdl-sx-line);
+  display: grid;
+  gap: 4px 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 10px 0;
+}
+
+.sdl-rate-row:last-child { border-bottom: 0; }
+
+/* Wide enough for the full "Follow Stash (240)" placeholder in every locale. */
+.sdl-rate-field .input-control { width: 190px; }
+
+.sdl-rate-error { font-size: 0.85rem; grid-column: 1 / -1; }
+
 /* The scraper chain: the connection test owns a table-like answer under it.
    One row per rule; the five right-hand columns are shared by the header and
    the two media lines, so their badges line up down the list. The name and
@@ -2309,6 +2357,10 @@ a.sdl-source-count-ignored:hover { opacity: 1; }
   width: 12rem;
 }
 
+.sdl-info-dialog .modal-body p { margin: 0 0 8px; }
+
+.sdl-info-dialog .modal-body p:last-child { margin-bottom: 0; }
+
 /* A control's current state, worded: the label sits before its switch. */
 .sdl-dp-setting-state {
   font-size: 12px;
@@ -2365,6 +2417,8 @@ a.sdl-source-count-ignored:hover { opacity: 1; }
 
 .sdl-dialog-field > label { margin: 0; }
 
+.sdl-dialog-section.sdl-whisparr-roots { padding: 0; }
+
 .sdl-dialog-row {
   display: grid;
   grid-template-columns: auto minmax(140px, 1fr) auto minmax(170px, 1.15fr) auto auto auto;
@@ -2372,7 +2426,20 @@ a.sdl-source-count-ignored:hover { opacity: 1; }
   border-bottom: 1px solid var(--secondary);
 }
 
-.sdl-dialog-row .input-control { width: 100%; }
+.sdl-dialog-row.sdl-dialog-row-download-only {
+  grid-template-columns: auto minmax(140px, 1fr) auto;
+}
+
+.sdl-dialog-row .input-control { width: 100%; min-width: 0; }
+
+.sdl-root-pick { position: relative; min-width: 0; }
+
+.sdl-root-pick.sdl-root-default-on .input-control { padding-right: 5rem; }
+
+.sdl-root-default {
+  position: absolute; right: 30px; top: 50%; transform: translateY(-50%);
+  pointer-events: none; font-size: 12px; color: var(--sdl-sx-text);
+}
 
 /* Bootstrap repaints a readonly form-control with its light disabled colour;
    Stash's dark inputs never do that, so keep the normal field background. */
@@ -2382,32 +2449,56 @@ a.sdl-source-count-ignored:hover { opacity: 1; }
   opacity: 1;
 }
 
-.sdl-dialog-default { min-width: 3.4em; text-align: center; }
+.sdl-arrow { display: inline-flex; align-items: center; }
+
+.sdl-arrow .fa-icon { margin: 0; }
 
 .sdl-dialog-tip .tooltip-inner { white-space: pre-line; }
 
 @media (max-width: 640px) {
 .sdl-dialog-field { grid-template-columns: 1fr; gap: 4px; }
+}
 
 /* The root row keeps two full-width fields and puts the actions on one
-     line under them, instead of stacking every control. */
+     line under them, instead of stacking every control. Bootstrap keeps a
+     large dialog at 500px wide below its lg breakpoint, so the row needs the
+     stacked shape until the dialog itself widens. */
+@media (max-width: 991.98px) {
   .sdl-dialog-row { grid-template-columns: 1fr auto auto; gap: 6px; }
 
 .sdl-dialog-row .sdl-source-grip,
   .sdl-dialog-row > .text-muted { display: none; }
 
-.sdl-dialog-row > .input-control { grid-column: 1 / -1; }
+.sdl-dialog-row > .input-control,
+.sdl-dialog-row > .sdl-root-pick { grid-column: 1 / -1; }
 
 .sdl-dialog-row > button:nth-of-type(1) {
     grid-column: 1; grid-row: 3; justify-self: start;
   }
 
-.sdl-dialog-row > .sdl-dialog-default {
+.sdl-dialog-row > button:nth-of-type(2) {
     grid-column: 2; grid-row: 3; justify-self: center;
   }
 
-.sdl-dialog-row > button:nth-of-type(2) {
+.sdl-dialog-row > button:nth-of-type(3) {
     grid-column: 3; grid-row: 3; justify-self: end;
+  }
+
+  .sdl-dialog-row.sdl-dialog-row-download-only {
+    grid-template-columns: 1fr auto;
+  }
+
+  .sdl-dialog-row.sdl-dialog-row-download-only .sdl-source-grip {
+    display: none;
+  }
+
+  .sdl-dialog-row.sdl-dialog-row-download-only > .input-control,
+  .sdl-dialog-row.sdl-dialog-row-download-only > .sdl-root-pick {
+    grid-column: 1 / -1;
+  }
+
+  .sdl-dialog-row.sdl-dialog-row-download-only > button {
+    grid-column: 2; grid-row: 2; justify-self: end;
   }
 }
 
@@ -3007,12 +3098,6 @@ button.sdl-dl-cover {
 /* The pane scrolls, not the dialog: the header and the footer stay put. */
 .sdl-download-policies .modal-body { padding: 0; }
 
-/* The path-test dialog draws no panes of its own; its note needs the
-   gutter the pane layout supplies in the main dialog. */
-.sdl-path-test .modal-body { padding: 14px; }
-
-.sdl-path-test .modal-body p { margin: 0; }
-
 .sdl-dp-hint { font-size: 12px; margin-top: 2px; }
 
 .sdl-dp-pane {
@@ -3035,6 +3120,8 @@ button.sdl-dl-cover {
 }
 
 .sdl-dp-item small { margin-left: auto; opacity: 0.6; font-size: 11.5px; }
+
+.sdl-dp-warn { display: inline-flex; margin-left: 5px; vertical-align: middle; }
 
 .sdl-dp-item.sdl-dp-on { background: var(--primary); color: #fff; }
 

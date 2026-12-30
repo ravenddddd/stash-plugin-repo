@@ -99,6 +99,8 @@ QB_DONE = {
     "moving",
 }
 QB_ERROR = {"error", "missingfiles"}
+# qBittorrent's "infinity" ETA when the rate or remaining time is unknown.
+QB_UNKNOWN_ETA = 8640000
 
 # Transmission's `status` enum: 5 is seed wait, 6 is seeding.
 TR_DONE = (5, 6)
@@ -133,12 +135,13 @@ def _qb_values(item):
         if state.lower() in QB_DONE or _clamp(item.get("progress")) >= 1
         else "downloading"
     )
+    eta = int(_num(item.get("eta")))
     return {
         "status": status,
         "state": state,
         "progress": _clamp(item.get("progress")),
         "dlspeed": int(_num(item.get("dlspeed"))),
-        "eta": int(_num(item.get("eta"))),
+        "eta": 0 if eta >= QB_UNKNOWN_ETA else eta,
         "content_path": str(item.get("content_path") or ""),
         "torrent_id": str(item.get("hash") or ""),
     }

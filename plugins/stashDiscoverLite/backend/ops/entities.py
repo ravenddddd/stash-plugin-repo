@@ -45,13 +45,18 @@ def _rows(conn, path):
     rows = []
     with stash_db.read_only(conn, path) as source:
         for kind, table, fields, links, id_col in _KINDS:
-            sql = (
-                "SELECT e.id, e.name, cf.value, l.endpoint, l.stash_id"
-                " FROM {source}.{table} e"
-                " JOIN {source}.{fields} cf"
-                "   ON cf.{id} = e.id AND cf.field = ?"
-                " LEFT JOIN {source}.{links} l ON l.{id} = e.id"
-            ).format(
+            sql = """
+                SELECT e.id,
+                       e.name,
+                       cf.value,
+                       l.endpoint,
+                       l.stash_id
+                FROM {source}.{table} e
+                JOIN {source}.{fields} cf
+                  ON cf.{id} = e.id AND cf.field = ?
+                LEFT JOIN {source}.{links} l
+                  ON l.{id} = e.id
+            """.format(
                 source=source, table=table, fields=fields, links=links,
                 id=id_col,
             )

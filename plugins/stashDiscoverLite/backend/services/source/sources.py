@@ -12,6 +12,7 @@ capability probe in `capabilities.py`.
 
 import json
 
+from ...core import values
 from ...core.errors import PluginError
 
 
@@ -38,6 +39,48 @@ def _stored_sources(cfg):
         if endpoint:
             out[endpoint] = entry.get("enabled") is not False
     return out or None
+
+
+def _stored_rate_limits(cfg):
+    """Per-source request caps the reader set for the plugin's own requests.
+
+    The setting is one JSON object keyed by endpoint (`sourceRateLimits`). A
+    missing, unreadable or non-positive value means the source follows Stash's
+    own limit, so only positive integers are kept.
+    """
+    raw = (cfg or {}).get("sourceRateLimits")
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return {}
+        try:
+            raw = json.loads(text)
+        except ValueError:
+            return {}
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for endpoint, value in raw.items():
+        key = str(endpoint or "").strip().lower()
+        if not key:
+            continue
+        limit = values.positive_int(value, 0)
+        if limit > 0:
+            out[key] = limit
+    return out
+
+
+def _plugin_config(stash):
+    """The plugin configuration from the host, or an empty map.
+
+    Test hosts and callers without a Stash connection have no configuration to
+    read; the plugin limits then fall back to Stash's own values.
+    """
+    getter = getattr(stash, "config", None)
+    if not callable(getter):
+        return {}
+    cfg = getter()
+    return cfg if isinstance(cfg, dict) else {}
 
 
 def source_states(cfg, boxes):
@@ -90,6 +133,7 @@ def boxes_from(payload, stash):
         boxes = stash.stash_boxes()
     if not isinstance(boxes, list):
         raise PluginError("source.notConfigured")
+    plugin_limits = _stored_rate_limits(_plugin_config(stash))
     for entry in boxes:
         if not isinstance(entry, dict):
             continue
@@ -97,10 +141,7 @@ def boxes_from(payload, stash):
         endpoint = url.lower()
         if not endpoint:
             continue
-        try:
-            limit = int(entry.get("max_requests_per_minute") or 0)
-        except (TypeError, ValueError):
-            limit = 0
+        limit = values.positive_int(entry.get("max_requests_per_minute"), 0)
         out[endpoint] = {
             # The lowercase endpoint is the identity the store keys by; the
             # URL keeps the reader's case for the request itself (a proxy
@@ -111,5 +152,7 @@ def boxes_from(payload, stash):
             "api_key": str(entry.get("api_key") or "").strip(),
             # 0 is Stash's "use the default" (240); box.py reads it as such.
             "max_requests_per_minute": limit if limit > 0 else 0,
+            # The plugin's own cap, 0 when the reader follows Stash's value.
+            "plugin_max_requests_per_minute": plugin_limits.get(endpoint, 0),
         }
     return out

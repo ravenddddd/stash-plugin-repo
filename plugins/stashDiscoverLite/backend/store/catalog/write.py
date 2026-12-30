@@ -27,11 +27,24 @@ MAX_PAGE_SCENES = 500
 MAX_IMAGES = 1
 
 _MISSING = object()
-_SCENE_FIELDS = (
-    "stash_key, code, title, release_date, duration, studio_id,"
-    " studio_name, details, production_date, director, images_json,"
-    " urls_json, tags_json, cover_url, updated_at, shots_status"
-)
+_SCENE_FIELDS = """
+    stash_key,
+    code,
+    title,
+    release_date,
+    duration,
+    studio_id,
+    studio_name,
+    details,
+    production_date,
+    director,
+    images_json,
+    urls_json,
+    tags_json,
+    cover_url,
+    updated_at,
+    shots_status
+"""
 _STUDIO_FIELDS = "name, image"
 
 
@@ -48,19 +61,20 @@ def _link_table(kind):
 
 
 def _scene_row(conn, endpoint, scene_id):
-    return conn.execute(
-        "SELECT " + _SCENE_FIELDS +
-        " FROM scenes WHERE endpoint=? AND box_scene_id=?",
-        (endpoint, scene_id),
-    ).fetchone()
+    sql = f"""
+        SELECT {_SCENE_FIELDS}
+        FROM scenes
+        WHERE endpoint = ? AND box_scene_id = ?
+    """
+    return conn.execute(sql, (endpoint, scene_id)).fetchone()
 
 
 def _studio_row(conn, endpoint, studio_id):
-    return conn.execute(
-        "SELECT " + _STUDIO_FIELDS +
-        " FROM box_studios WHERE endpoint=? AND box_studio_id=?",
-        (endpoint, studio_id),
-    ).fetchone()
+    sql = (
+        f"SELECT {_STUDIO_FIELDS} FROM box_studios"
+        " WHERE endpoint = ? AND box_studio_id = ?"
+    )
+    return conn.execute(sql, (endpoint, studio_id)).fetchone()
 
 
 def _preload_rows(conn, endpoint, table, key_column, fields, ids):
@@ -70,13 +84,13 @@ def _preload_rows(conn, endpoint, table, key_column, fields, ids):
     if not wanted:
         return rows
     clause, args = in_clause(key_column, wanted)
-    for row in conn.execute(
-        "SELECT {key}, {fields} FROM {table}"
-        " WHERE endpoint=? AND {clause}".format(
-            key=key_column, fields=fields, table=table, clause=clause
-        ),
-        [endpoint, *args],
-    ):
+    sql = f"""
+        SELECT {key_column},
+               {fields}
+        FROM {table}
+        WHERE endpoint = ? AND {clause}
+    """
+    for row in conn.execute(sql, [endpoint, *args]):
         rows[str(row[key_column])] = row
     return rows
 
@@ -106,9 +120,18 @@ def _upsert_box_performer(conn, endpoint, performer, now):
     # move on, or a quiet catalog would push the performer page back to the
     # source once the profile's week runs out.
     stored = conn.execute(
-        "SELECT name, image, gender, birth_date, country, aliases_json,"
-        " profile_json, profile_at FROM box_performers"
-        " WHERE endpoint=? AND box_performer_id=?",
+        """
+        SELECT name,
+               image,
+               gender,
+               birth_date,
+               country,
+               aliases_json,
+               profile_json,
+               profile_at
+        FROM box_performers
+        WHERE endpoint = ? AND box_performer_id = ?
+        """,
         (endpoint, performer_id),
     ).fetchone()
     if stored is not None:
@@ -155,19 +178,38 @@ def _upsert_box_performer(conn, endpoint, performer, now):
                 )
             return
     conn.execute(
-        "INSERT INTO box_performers"
-        "(endpoint, box_performer_id, name, image, gender, birth_date,"
-        " country, aliases_json, updated_at, profile_json, profile_at)"
-        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-        " ON CONFLICT(endpoint, box_performer_id) DO UPDATE SET"
-        " name=excluded.name, image=excluded.image,"
-        " gender=excluded.gender, birth_date=excluded.birth_date,"
-        " country=excluded.country, aliases_json=excluded.aliases_json,"
-        " updated_at=excluded.updated_at,"
-        " profile_json=CASE WHEN ? THEN excluded.profile_json"
-        "      ELSE box_performers.profile_json END,"
-        " profile_at=CASE WHEN ? THEN excluded.profile_at"
-        "      ELSE box_performers.profile_at END",
+        """
+        INSERT INTO box_performers (
+            endpoint,
+            box_performer_id,
+            name,
+            image,
+            gender,
+            birth_date,
+            country,
+            aliases_json,
+            updated_at,
+            profile_json,
+            profile_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(endpoint, box_performer_id) DO UPDATE SET
+            name = excluded.name,
+            image = excluded.image,
+            gender = excluded.gender,
+            birth_date = excluded.birth_date,
+            country = excluded.country,
+            aliases_json = excluded.aliases_json,
+            updated_at = excluded.updated_at,
+            profile_json = CASE WHEN ?
+                THEN excluded.profile_json
+                ELSE box_performers.profile_json
+            END,
+            profile_at = CASE WHEN ?
+                THEN excluded.profile_at
+                ELSE box_performers.profile_at
+            END
+        """,
         (
             endpoint,
             performer_id,
@@ -251,25 +293,47 @@ def _upsert_scene(conn, endpoint, scene, now, plugin_dir="",
     }
     if _changed(row, incoming):
         conn.execute(
-            "INSERT INTO scenes"
-            "(endpoint, box_scene_id, code, stash_key, title, release_date,"
-            " duration, studio_id, studio_name, details, production_date,"
-            " director, images_json, urls_json, tags_json, cover_url,"
-            " updated_at)"
-            " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT(endpoint, box_scene_id) DO UPDATE SET"
-            " code=excluded.code, stash_key=excluded.stash_key,"
-            " title=excluded.title, release_date=excluded.release_date,"
-            " duration=excluded.duration,"
-            " studio_id=excluded.studio_id, studio_name=excluded.studio_name,"
-            " details=excluded.details,"
-            " production_date=excluded.production_date,"
-            " director=excluded.director,"
-            " images_json=excluded.images_json,"
-            " urls_json=excluded.urls_json, tags_json=excluded.tags_json,"
-            " cover_url=excluded.cover_url,"
-            " updated_at=CASE WHEN excluded.updated_at != ''"
-            " THEN excluded.updated_at ELSE scenes.updated_at END",
+            """
+            INSERT INTO scenes (
+                endpoint,
+                box_scene_id,
+                code,
+                stash_key,
+                title,
+                release_date,
+                duration,
+                studio_id,
+                studio_name,
+                details,
+                production_date,
+                director,
+                images_json,
+                urls_json,
+                tags_json,
+                cover_url,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(endpoint, box_scene_id) DO UPDATE SET
+                code = excluded.code,
+                stash_key = excluded.stash_key,
+                title = excluded.title,
+                release_date = excluded.release_date,
+                duration = excluded.duration,
+                studio_id = excluded.studio_id,
+                studio_name = excluded.studio_name,
+                details = excluded.details,
+                production_date = excluded.production_date,
+                director = excluded.director,
+                images_json = excluded.images_json,
+                urls_json = excluded.urls_json,
+                tags_json = excluded.tags_json,
+                cover_url = excluded.cover_url,
+                updated_at = CASE WHEN excluded.updated_at != ''
+                    THEN excluded.updated_at
+                    ELSE scenes.updated_at
+                END
+            """,
             (
                 endpoint,
                 scene_id,
@@ -300,16 +364,22 @@ def _upsert_scene(conn, endpoint, scene, now, plugin_dir="",
         has_source = scrapers.has_shots_source(plugin_dir or "", all_urls)
         if has_source:
             conn.execute(
-                "UPDATE scenes SET shots_status = ''"
-                " WHERE endpoint = ? AND box_scene_id = ?"
-                " AND shots_status = 'nosource'",
+                """
+                UPDATE scenes
+                SET shots_status = ''
+                WHERE endpoint = ? AND box_scene_id = ?
+                  AND shots_status = 'nosource'
+                """,
                 (endpoint, scene_id),
             )
         else:
             conn.execute(
-                "UPDATE scenes SET shots_status = 'nosource'"
-                " WHERE endpoint = ? AND box_scene_id = ?"
-                " AND shots_status = ''",
+                """
+                UPDATE scenes
+                SET shots_status = 'nosource'
+                WHERE endpoint = ? AND box_scene_id = ?
+                  AND shots_status = ''
+                """,
                 (endpoint, scene_id),
             )
 
@@ -371,10 +441,18 @@ def _upsert_scene(conn, endpoint, scene, now, plugin_dir="",
         merged = {"name": studio_name, "image": studio_image}
         if _changed(stored_studio, merged):
             conn.execute(
-                "INSERT INTO box_studios(endpoint, box_studio_id, name, image)"
-                " VALUES(?, ?, ?, ?)"
-                " ON CONFLICT(endpoint, box_studio_id) DO UPDATE SET"
-                " name=excluded.name, image=excluded.image",
+                """
+                INSERT INTO box_studios (
+                    endpoint,
+                    box_studio_id,
+                    name,
+                    image
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(endpoint, box_studio_id) DO UPDATE SET
+                    name = excluded.name,
+                    image = excluded.image
+                """,
                 (endpoint, studio_id, studio_name, studio_image),
             )
         studio_rows[studio_id] = merged
@@ -420,11 +498,11 @@ def linked_scene_ids(conn, endpoint, kind, target_ids):
             return set()
         table, column = pair
     clause, args = in_clause(column, ids)
-    rows = conn.execute(
-        "SELECT box_scene_id FROM {table}"
-        " WHERE endpoint=? AND {clause}".format(table=table, clause=clause),
-        [endpoint, *args],
-    ).fetchall()
+    sql = (
+        f"SELECT box_scene_id FROM {table}"
+        f" WHERE endpoint = ? AND {clause}"
+    )
+    rows = conn.execute(sql, [endpoint, *args]).fetchall()
     return {str(row[0]) for row in rows}
 
 
@@ -455,13 +533,11 @@ def prune_links(conn, endpoint, kind, target_ids, stale_ids):
         statement = "DELETE FROM " + table
     targets, target_args = in_clause(column, ids)
     stale, scene_args = in_clause("box_scene_id", stale_ids)
-    cursor = conn.execute(
-        "{statement}"
-        " WHERE endpoint=? AND {targets} AND {stale}".format(
-            statement=statement, targets=targets, stale=stale
-        ),
-        [endpoint, *target_args, *scene_args],
-    )
+    sql = f"""
+        {statement}
+        WHERE endpoint = ? AND {targets} AND {stale}
+    """
+    cursor = conn.execute(sql, [endpoint, *target_args, *scene_args])
     return cursor.rowcount
 
 
@@ -477,13 +553,11 @@ def _link_sets(conn, kind, endpoint, scene_ids):
     for start in range(0, len(ids), BATCH):
         chunk = ids[start:start + BATCH]
         marks = ",".join("?" for _ in chunk)
-        rows = conn.execute(
-            "SELECT box_scene_id, {column} FROM {table}"
-            " WHERE endpoint=? AND box_scene_id IN ({marks})".format(
-                column=column, table=table, marks=marks
-            ),
-            [endpoint, *chunk],
-        ).fetchall()
+        sql = (
+            f"SELECT box_scene_id, {column} FROM {table}"
+            f" WHERE endpoint = ? AND box_scene_id IN ({marks})"
+        )
+        rows = conn.execute(sql, [endpoint, *chunk]).fetchall()
         for scene_id, link_id in rows:
             found.setdefault(str(scene_id), set()).add(str(link_id))
     return found
@@ -493,22 +567,59 @@ def _diff_links(conn, kind, endpoint, scene_id, wanted, old):
     """Write the links a row gained or lost; unchanged links are untouched."""
     table, column = _link_table(kind)
     for link_id in old - set(wanted):
-        conn.execute(
-            "DELETE FROM {table}"
-            " WHERE endpoint=? AND box_scene_id=? AND {column}=?".format(
-                table=table, column=column
-            ),
-            (endpoint, scene_id, link_id),
+        sql = (
+            f"DELETE FROM {table}"
+            " WHERE endpoint = ? AND box_scene_id = ?"
+            f" AND {column} = ?"
         )
+        conn.execute(sql, (endpoint, scene_id, link_id))
     for link_id in wanted:
         if link_id not in old:
-            conn.execute(
-                "INSERT OR IGNORE INTO {table}"
-                "(endpoint, box_scene_id, {column}) VALUES(?, ?, ?)".format(
-                    table=table, column=column
-                ),
-                (endpoint, scene_id, link_id),
+            sql = (
+                f"INSERT OR IGNORE INTO {table} (endpoint, box_scene_id, {column})"
+                " VALUES (?, ?, ?)"
             )
+            conn.execute(sql, (endpoint, scene_id, link_id))
+
+
+def _page_tags(scenes):
+    """The tag names a page carries, keyed by the normalized tag id."""
+    names = {}
+    for scene in scenes:
+        if not isinstance(scene, dict):
+            continue
+        for tag in fields.tag_list(scene.get("tags")):
+            tag_id = tag["id"]
+            if not tag_id:
+                continue
+            name = fields.optional_text(tag["name"], 200)
+            if name:
+                names[tag_id] = name
+    return names
+
+
+def _upsert_box_tag_names(conn, endpoint, names):
+    if not names:
+        return
+    stored = _preload_rows(
+        conn, endpoint, "box_tags", "box_tag_id", "name", names
+    )
+    changed = [
+        (endpoint, tag_id, name)
+        for tag_id, name in names.items()
+        if stored.get(tag_id) is None or stored[tag_id]["name"] != name
+    ]
+    if not changed:
+        return
+    conn.executemany(
+        """
+        INSERT INTO box_tags (endpoint, box_tag_id, name)
+        VALUES (?, ?, ?)
+        ON CONFLICT(endpoint, box_tag_id) DO UPDATE SET
+            name = excluded.name
+        """,
+        changed,
+    )
 
 
 def upsert(conn, payload, _plugin_dir=None, stash=None):
@@ -559,6 +670,9 @@ def upsert(conn, payload, _plugin_dir=None, stash=None):
             conn, endpoint, "box_studios", "box_studio_id",
             _STUDIO_FIELDS, studio_ids
         )
+        # The tag picker aggregates `scene_tags` and reads names from
+        # `box_tags`; a page writes each tag's name once and only when it moved.
+        _upsert_box_tag_names(conn, endpoint, _page_tags(page))
         for index, scene in enumerate(page):
             scene_id = scene_ids[index]
             # One bad row must not lose the page, and must not leave half of

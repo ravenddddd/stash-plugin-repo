@@ -18,6 +18,7 @@ image cache and served from the plugin's own asset route.
 import json
 
 from .. import PLUGIN_ID
+from ..core.errors import PluginError
 from ..services import scrapers
 from . import db, fields
 from .cache import shot_cache, trailers
@@ -134,6 +135,11 @@ def fetch(conn, payload, plugin_dir=None, stash=None):
     endpoint = fields.part(payload, "endpoint")
     scene_id = fields.text(payload, "scene_id").strip()
     force = payload.get("force") is True
+    manual_link = str(payload.get("link") or "").strip()
+    if manual_link:
+        if not scrapers.manual_link_allowed(plugin_dir or "", manual_link):
+            raise PluginError("shots.invalidLink")
+        force = True
     # Both media are off: answer without a row read and without a source
     # request. An old page that still asks gets the same "off".
     if not scrapers.shots_enabled() and not scrapers.trailers_enabled():
@@ -149,8 +155,16 @@ def fetch(conn, payload, plugin_dir=None, stash=None):
             "trailer_local": "",
         }
     row = conn.execute(
-        "SELECT urls_json, shots_json, shots_at, shots_status, trailer_url,"
-        " shots_cache FROM scenes WHERE endpoint=? AND box_scene_id=?",
+        """
+        SELECT urls_json,
+               shots_json,
+               shots_at,
+               shots_status,
+               trailer_url,
+               shots_cache
+        FROM scenes
+        WHERE endpoint = ? AND box_scene_id = ?
+        """,
         (endpoint, scene_id),
     ).fetchone()
     if row is None:
@@ -169,7 +183,11 @@ def fetch(conn, payload, plugin_dir=None, stash=None):
     status = str(row[3] or "")
     fetched_at = int(row[2] or 0)
     ttl = SHOTS_TTL_MS if status in ("ok", "nosource") else SHOTS_MISS_TTL_MS
-    links = fields.url_list(json.loads(row[0] or "[]"))
+    links = (
+        fields.url_list([manual_link])
+        if manual_link
+        else fields.url_list(json.loads(row[0] or "[]"))
+    )
     stored_trailer = str(row[4] or "")
     stored_cache = str(row[5] or "")
 

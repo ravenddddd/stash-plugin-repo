@@ -14,6 +14,7 @@ the Discover page never waits on an external source just to paint.
 
 from ..core import values
 from ..services.source import capabilities
+from ..services.source import client as box_service
 from ..services.source import sources as source_service
 from ..store import source_caps
 
@@ -51,13 +52,14 @@ def list_sources(conn, payload, _plugin_dir=None, stash=None):
     rows = []
     for endpoint in source_service.ordered_endpoints(config, boxes):
         listed, enabled = states[endpoint]
+        box = boxes[endpoint]
         cap = source_caps.get(conn, endpoint) or {}
         status = str(cap.get("status") or "unknown")
         if status == capabilities.UNSUPPORTED:
             enabled = False
         rows.append({
             "endpoint": endpoint,
-            "name": boxes[endpoint].get("name") or "",
+            "name": box.get("name") or "",
             "listed": listed,
             "enabled": enabled,
             "status": status,
@@ -66,5 +68,8 @@ def list_sources(conn, payload, _plugin_dir=None, stash=None):
             "detail": str(cap.get("detail") or ""),
             "failures": int(cap.get("failures") or 0),
             "retry_at": int(cap.get("retry_at") or 0),
+            # The limit the plugin falls back to when the reader left the
+            # source blank: Stash's own value, or its default of 240.
+            "stash_rate_limit": box_service.stash_requests_per_minute(box),
         })
     return {"boxes": rows}

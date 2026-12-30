@@ -20,8 +20,15 @@ def replace(conn, rows):
     current = {
         (endpoint, kind, box_id): (state, name, local_id)
         for endpoint, kind, box_id, state, name, local_id in conn.execute(
-            "SELECT endpoint, kind, box_id, state, name, local_id"
-            " FROM entity_states"
+            """
+            SELECT endpoint,
+                   kind,
+                   box_id,
+                   state,
+                   name,
+                   local_id
+            FROM entity_states
+            """
         )
     }
     wanted = {}
@@ -63,14 +70,31 @@ def listing(conn, kind=None):
     """Every mirrored entity by kind and name, optionally one kind."""
     if kind:
         rows = conn.execute(
-            "SELECT endpoint, kind, box_id, state, name, local_id"
-            " FROM entity_states WHERE kind=? ORDER BY name, box_id",
+            """
+            SELECT endpoint,
+                   kind,
+                   box_id,
+                   state,
+                   name,
+                   local_id
+            FROM entity_states
+            WHERE kind = ?
+            ORDER BY name, box_id
+            """,
             (kind,),
         )
     else:
         rows = conn.execute(
-            "SELECT endpoint, kind, box_id, state, name, local_id"
-            " FROM entity_states ORDER BY kind, name, box_id"
+            """
+            SELECT endpoint,
+                   kind,
+                   box_id,
+                   state,
+                   name,
+                   local_id
+            FROM entity_states
+            ORDER BY kind, name, box_id
+            """
         )
     return [
         {"endpoint": endpoint, "kind": kind, "box_id": box_id,

@@ -20,10 +20,15 @@ def _rows(conn, path):
     out = []
     with stash_db.read_only(conn, path) as source:
         for local_id, favorite, endpoint, stash_id in conn.execute(
-            "SELECT p.id, p.favorite, l.endpoint, l.stash_id"
-            " FROM {source}.performers p"
-            " JOIN {source}.performer_stash_ids l"
-            "   ON l.performer_id = p.id".format(source=source)
+            """
+            SELECT p.id,
+                   p.favorite,
+                   l.endpoint,
+                   l.stash_id
+            FROM {source}.performers p
+            JOIN {source}.performer_stash_ids l
+              ON l.performer_id = p.id
+            """.format(source=source)
         ):
             endpoint = str(endpoint or "").strip().lower()
             box_id = str(stash_id or "").strip().lower()

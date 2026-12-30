@@ -66,6 +66,7 @@ PARAMS = {
     "whisparr.profileUnknown": ("id",),
     "whisparr.noRootFolder": (),
     "whisparr.rootFolderUnknown": ("root", "path"),
+    "whisparr.rootFolderUnknownBare": ("root",),
     "whisparr.mappingMissing": ("root",),
     "whisparr.mappingMissingPath": ("root", "path"),
     "whisparr.mappingNotLibrary": ("root", "path"),
@@ -96,6 +97,8 @@ PARAMS = {
     # failed.
     "box.sceneNotFound": (),
     "box.sceneNotStored": (),
+    # A manual shot-scrape link no scraper rule accepts.
+    "shots.invalidLink": (),
     # A page whose rows the catalog could not store: a stream read stops and
     # keeps its cursor instead of moving past them.
     "catalog.pageNotStored": (),

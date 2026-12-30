@@ -144,14 +144,17 @@ def record(
 def _window(conn, since, until):
     """One window's totals; both ends are inclusive milliseconds."""
     row = conn.execute(
-        "SELECT COUNT(*),"
-        " COALESCE(SUM(CASE WHEN outcome <> 'ok' THEN 1 ELSE 0 END), 0),"
-        " COALESCE(SUM(CASE WHEN attempt > 1 THEN 1 ELSE 0 END), 0),"
-        " COALESCE(SUM(CASE WHEN status = 429 THEN 1 ELSE 0 END), 0),"
-        " COALESCE(SUM(bytes), 0),"
-        " COALESCE(SUM(returned), 0),"
-        " AVG(duration_ms)"
-        " FROM box_requests WHERE at >= ? AND at <= ?",
+        """
+        SELECT COUNT(*),
+               COALESCE(SUM(CASE WHEN outcome <> 'ok' THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN attempt > 1 THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN status = 429 THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(bytes), 0),
+               COALESCE(SUM(returned), 0),
+               AVG(duration_ms)
+        FROM box_requests
+        WHERE at >= ? AND at <= ?
+        """,
         (since, until),
     ).fetchone()
     return {
@@ -173,13 +176,18 @@ def summary(conn, since, until):
 def by_endpoint(conn, since, until):
     """Every source that appears in the range, busiest first."""
     rows = conn.execute(
-        "SELECT endpoint, COUNT(*),"
-        " COALESCE(SUM(CASE WHEN outcome <> 'ok' THEN 1 ELSE 0 END), 0),"
-        " COALESCE(SUM(bytes), 0),"
-        " COALESCE(SUM(returned), 0),"
-        " AVG(duration_ms)"
-        " FROM box_requests WHERE at >= ? AND at <= ?"
-        " GROUP BY endpoint ORDER BY 2 DESC",
+        """
+        SELECT endpoint,
+               COUNT(*),
+               COALESCE(SUM(CASE WHEN outcome <> 'ok' THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(bytes), 0),
+               COALESCE(SUM(returned), 0),
+               AVG(duration_ms)
+        FROM box_requests
+        WHERE at >= ? AND at <= ?
+        GROUP BY endpoint
+        ORDER BY 2 DESC
+        """,
         (since, until),
     ).fetchall()
     return [
@@ -198,12 +206,20 @@ def by_endpoint(conn, since, until):
 def by_op(conn, since, until):
     """Per operation over the selected range."""
     rows = conn.execute(
-        "SELECT op, COUNT(*),"
-        " COALESCE(SUM(CASE WHEN outcome <> 'ok' THEN 1 ELSE 0 END), 0),"
-        " AVG(duration_ms), AVG(per_page), AVG(returned),"
-        " COALESCE(SUM(returned), 0), COALESCE(SUM(total), 0)"
-        " FROM box_requests WHERE at >= ? AND at <= ?"
-        " GROUP BY op ORDER BY 2 DESC",
+        """
+        SELECT op,
+               COUNT(*),
+               COALESCE(SUM(CASE WHEN outcome <> 'ok' THEN 1 ELSE 0 END), 0),
+               AVG(duration_ms),
+               AVG(per_page),
+               AVG(returned),
+               COALESCE(SUM(returned), 0),
+               COALESCE(SUM(total), 0)
+        FROM box_requests
+        WHERE at >= ? AND at <= ?
+        GROUP BY op
+        ORDER BY 2 DESC
+        """,
         (since, until),
     ).fetchall()
     return [
@@ -224,11 +240,17 @@ def by_op(conn, since, until):
 def by_caller(conn, since, until):
     """Per plugin operation (or task) over the selected range."""
     rows = conn.execute(
-        "SELECT caller, COUNT(*),"
-        " COALESCE(SUM(CASE WHEN outcome <> 'ok' THEN 1 ELSE 0 END), 0),"
-        " COALESCE(SUM(returned), 0), COALESCE(SUM(bytes), 0)"
-        " FROM box_requests WHERE at >= ? AND at <= ?"
-        " GROUP BY caller ORDER BY 2 DESC",
+        """
+        SELECT caller,
+               COUNT(*),
+               COALESCE(SUM(CASE WHEN outcome <> 'ok' THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(returned), 0),
+               COALESCE(SUM(bytes), 0)
+        FROM box_requests
+        WHERE at >= ? AND at <= ?
+        GROUP BY caller
+        ORDER BY 2 DESC
+        """,
         (since, until),
     ).fetchall()
     return [
@@ -249,10 +271,14 @@ def by_caller(conn, since, until):
 def hourly(conn, since, until):
     """Counts per local clock hour, keyed `YYYY-MM-DD HH`."""
     rows = conn.execute(
-        "SELECT strftime('%Y-%m-%d %H', at / 1000, 'unixepoch', 'localtime'),"
-        " COUNT(*)"
-        " FROM box_requests WHERE at >= ? AND at <= ?"
-        " GROUP BY 1 ORDER BY 1",
+        """
+        SELECT strftime('%Y-%m-%d %H', at / 1000, 'unixepoch', 'localtime'),
+               COUNT(*)
+        FROM box_requests
+        WHERE at >= ? AND at <= ?
+        GROUP BY 1
+        ORDER BY 1
+        """,
         (since, until),
     ).fetchall()
     return [{"hour": row[0], "requests": int(row[1] or 0)} for row in rows]
@@ -261,10 +287,14 @@ def hourly(conn, since, until):
 def daily(conn, since, until):
     """Counts per local calendar day, keyed `YYYY-MM-DD`."""
     rows = conn.execute(
-        "SELECT strftime('%Y-%m-%d', at / 1000, 'unixepoch', 'localtime'),"
-        " COUNT(*)"
-        " FROM box_requests WHERE at >= ? AND at <= ?"
-        " GROUP BY 1 ORDER BY 1",
+        """
+        SELECT strftime('%Y-%m-%d', at / 1000, 'unixepoch', 'localtime'),
+               COUNT(*)
+        FROM box_requests
+        WHERE at >= ? AND at <= ?
+        GROUP BY 1
+        ORDER BY 1
+        """,
         (since, until),
     ).fetchall()
     return [{"day": row[0], "requests": int(row[1] or 0)} for row in rows]

@@ -117,7 +117,11 @@ def get(conn, scene_key):
     """The scene's row, or None."""
     return _row(
         conn.execute(
-            "SELECT {} FROM downloads WHERE scene_key=?".format(_COLUMNS),
+            """
+            SELECT {columns}
+            FROM downloads
+            WHERE scene_key = ?
+            """.format(columns=_COLUMNS),
             (scene_key,),
         ).fetchone()
     )
@@ -267,7 +271,10 @@ def listing(conn, scene_keys=None):
     `None` is the whole ledger; a list names exactly its rows, and an
     empty list matches nothing.
     """
-    sql = "SELECT {} FROM downloads".format(_COLUMNS)
+    sql = """
+        SELECT {columns}
+        FROM downloads
+    """.format(columns=_COLUMNS)
     params = []
     if scene_keys is not None:
         keys = [str(key) for key in scene_keys if str(key)]

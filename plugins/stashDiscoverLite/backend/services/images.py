@@ -7,9 +7,10 @@ the box CDN directly. The ledger that decides what to keep is `store/images`.
 
 import os
 
+from ..core import version
+
 IMAGE_MAX_BYTES = 16 * 1024 * 1024
 IMAGE_TIMEOUT_S = 15
-IMAGE_UA = "stashDiscoverLite"
 IMAGE_EXT = {
     "image/jpeg": "jpg",
     "image/jpg": "jpg",
@@ -47,7 +48,7 @@ def _image_headers(extra=None):
     CDN refuses a hotlink without a data18 Referer. Everything else takes the
     plugin's own user agent and nothing more.
     """
-    headers = {"User-Agent": IMAGE_UA, "Accept": "image/*"}
+    headers = {"User-Agent": version.user_agent(), "Accept": "image/*"}
     headers.update(extra or {})
     return headers
 

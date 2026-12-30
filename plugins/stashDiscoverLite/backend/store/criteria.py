@@ -21,7 +21,7 @@ The caller owns the aliases: every clause names the scene row through
 table `s` and the ranking read calls it `t`.
 """
 
-from .sql import in_clause
+from .sql import escape_like, in_clause
 
 TEXT_FIELDS = {
     "title": "s.title",
@@ -54,10 +54,7 @@ _ARITHMETIC = {
 
 def _like(term):
     """A `LIKE` pattern that matches the term literally."""
-    escaped = (
-        term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    )
-    return "%" + escaped + "%"
+    return "%" + escape_like(term) + "%"
 
 
 def _text_clause(column, entry):
@@ -153,30 +150,27 @@ def _link_clause(table, column, entry, endpoint, scene_id):
     groups = _groups(entry.get("value") or [])
     exclude_groups = _groups(entry.get("excludes") or [])
 
-    where = (
-        "x.endpoint = {endpoint} AND x.box_scene_id = {scene_id}".format(
-            endpoint=endpoint, scene_id=scene_id
-        )
-    )
+    where = f"x.endpoint = {endpoint} AND x.box_scene_id = {scene_id}"
 
     def exists(condition):
-        return (
-            "EXISTS (SELECT 1 FROM {table} x WHERE {where}".format(
-                table=table, where=where
+        return f"""
+            EXISTS (
+                SELECT 1
+                FROM {table} x
+                WHERE {where}
+                {condition}
             )
-            + condition
-            + ")"
-        )
+        """
 
     def count(condition):
-        return (
-            "(SELECT COUNT(DISTINCT x.{column}) FROM {table} x"
-            " WHERE {where}".format(
-                column=column, table=table, where=where
+        return f"""
+            (
+                SELECT COUNT(DISTINCT x.{column})
+                FROM {table} x
+                WHERE {where}
+                {condition}
             )
-            + condition
-            + ")"
-        )
+        """
 
     if modifier == "IS_NULL":
         return "NOT " + exists(""), []
@@ -294,11 +288,15 @@ def clauses(criteria, endpoint="s.endpoint", scene_id="s.box_scene_id"):
         elif name in NUMBER_FIELDS:
             sql, args = _number_clause(NUMBER_FIELDS[name], entry)
         elif name == "tag_count":
-            sql, args = _number_clause(
-                "(SELECT COUNT(*) FROM scene_tags c"
-                " WHERE c.endpoint = " + endpoint
-                + " AND c.box_scene_id = " + scene_id + ")", entry
-            )
+            subquery = f"""
+                (
+                    SELECT COUNT(*)
+                    FROM scene_tags c
+                    WHERE c.endpoint = {endpoint}
+                      AND c.box_scene_id = {scene_id}
+                )
+            """
+            sql, args = _number_clause(subquery, entry)
         elif name in LINK_FIELDS:
             table, column = LINK_FIELDS[name]
             sql, args = _link_clause(table, column, entry, endpoint, scene_id)
@@ -351,7 +349,7 @@ def owned_requested(criteria):
     return bool(_library_values(entry))
 
 RELEASE_STATES = ("released", "upcoming")
-DECISION_STATES = ("normal", "wanted", "ignored")
+DECISION_STATES = ("normal", "wanted", "hidden")
 # The criteria that describe how a list is read rather than what it holds:
 # the server answers them while it fills a page, so they never make a read a
 # stored-only one, and they are not passed to `clauses` (which says what a
@@ -395,10 +393,10 @@ def release_states(payload):
 def decision_states(payload):
     """The scene states a read asks for, from its list or its criterion.
 
-    A read that names none has no state filter: every decision shows, ignored
+    A read that names none has no state filter: every decision shows, hidden
     included. That is what a list the reader cleared sends — the lists
     otherwise seed their own set — so the fallback has to be the widest one,
-    not the old "normal plus wanted" that kept ignored scenes hidden.
+    not the old "normal plus wanted" that kept hidden scenes out.
     """
     payload = payload if isinstance(payload, dict) else {}
     explicit = payload.get("decision_states")
@@ -459,7 +457,7 @@ def forces_cache(criteria):
 def decision_clause(states, key="s.stash_key"):
     """The CASE that matches a requested state set, or "" for no filter.
 
-    `states` are the decision states (normal, wanted, ignored); a complete
+    `states` are the decision states (normal, wanted, hidden); a complete
     set is no filter at all. The caller owns the key expression: the catalog
     reads `s.stash_key`, the ranking builds its own lowercased key.
     """
@@ -467,11 +465,19 @@ def decision_clause(states, key="s.stash_key"):
     if not allowed or set(allowed) == set(DECISION_STATES):
         return "", []
     marks = ",".join("?" for _ in allowed)
-    return (
-        "CASE WHEN EXISTS (SELECT 1 FROM decisions d"
-        " WHERE d.key = " + key + " AND d.kind = 'wanted')"
-        " THEN 'wanted'"
-        " WHEN EXISTS (SELECT 1 FROM decisions d"
-        " WHERE d.key = " + key + " AND d.kind = 'ignored')"
-        " THEN 'ignored' ELSE 'normal' END IN (" + marks + ")"
-    ), list(allowed)
+    sql = f"""
+        CASE
+            WHEN EXISTS (
+                SELECT 1
+                FROM decisions d
+                WHERE d.key = {key} AND d.kind = 'wanted'
+            ) THEN 'wanted'
+            WHEN EXISTS (
+                SELECT 1
+                FROM decisions d
+                WHERE d.key = {key} AND d.kind = 'hidden'
+            ) THEN 'hidden'
+            ELSE 'normal'
+        END IN ({marks})
+    """
+    return sql, list(allowed)

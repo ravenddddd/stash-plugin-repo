@@ -6,9 +6,10 @@ passes the configured sources (endpoint and key) with the request to run a
 pass, and this module does the HTTP.
 
 Every source speaks stash-box GraphQL; there is no second protocol. A rate
-limit is per source — Stash's `max_requests_per_minute`, default 240 — and
-spaced, not parallel: one plugin process can only make one request at a time
-anyway, and a source's 429 is a statement about the whole account.
+limit is per source — the plugin's own cap when the reader set one, else
+Stash's `max_requests_per_minute`, default 240 — and spaced, not parallel: one
+plugin process can only make one request at a time anyway, and a source's 429
+is a statement about the whole account.
 """
 
 import json
@@ -17,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ...core import values, version
 from ...store import pacer
 from ...store import requests as request_log
 
@@ -85,13 +87,20 @@ def host_of(endpoint):
         return ""
 
 
-def requests_per_minute(box):
-    """The source's request cap: its own value, else Stash's default."""
-    try:
-        limit = int(box.get("max_requests_per_minute") or 0)
-    except (TypeError, ValueError):
-        limit = 0
+def plugin_requests_per_minute(box):
+    """The plugin's own cap for a source, or 0 when it follows Stash's."""
+    return values.positive_int(box.get("plugin_max_requests_per_minute"), 0)
+
+
+def stash_requests_per_minute(box):
+    """The source's Stash value, else Stash's default (240)."""
+    limit = values.positive_int(box.get("max_requests_per_minute"), 0)
     return limit if limit > 0 else DEFAULT_MAX_REQUESTS_PER_MINUTE
+
+
+def requests_per_minute(box):
+    """The source's effective cap: the plugin's value, else Stash's."""
+    return plugin_requests_per_minute(box) or stash_requests_per_minute(box)
 
 
 def source_key(endpoint):
@@ -227,9 +236,9 @@ def query(
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        # Stash's own user agent keeps a source's rate limiting honest about
-        # which client this is.
-        "User-Agent": "stashDiscoverLite",
+        # Sources that require clients to identify themselves see the plugin
+        # and its installed version, so their logs can tell builds apart.
+        "User-Agent": version.user_agent(),
     }
     api_key = str(box.get("api_key") or box.get("apiKey") or "").strip()
     if api_key:
@@ -391,7 +400,7 @@ def query(
     return data
 
 
-def scene_page(box, scene_input, timeout=DEFAULT_TIMEOUT):
+def scene_page(box, scene_input, timeout=DEFAULT_TIMEOUT, op="queryScenes"):
     """One page of scenes, in the source's order."""
     page, per_page = _input_paging(scene_input)
     data = query(
@@ -400,7 +409,7 @@ def scene_page(box, scene_input, timeout=DEFAULT_TIMEOUT):
         " scenes{" + SCENE_FIELDS + "}}}",
         {"input": scene_input},
         timeout,
-        op="queryScenes",
+        op=op,
         page=page,
         per_page=per_page,
         summarize=_page_summary("queryScenes", "scenes"),
@@ -421,29 +430,6 @@ def scene_count(box, scene_input, timeout=DEFAULT_TIMEOUT):
         },
     )
     return int((data.get("queryScenes") or {}).get("count") or 0)
-
-
-def search_scenes(box, term, page=1, per_page=100, timeout=DEFAULT_TIMEOUT):
-    """The source's own full-text search: one request, count and page.
-
-    `searchScenes` matches every token against the scene's title, code, date,
-    performers and studio (including aliases), so one term finds a code, a
-    performer or a studio alike. The rows come back relevance-ranked; the
-    count is the source's total for the term, not the page's length.
-    """
-    data = query(
-        box,
-        "query($term:String!,$page:Int,$perPage:Int){"
-        "searchScenes(term:$term,page:$page,per_page:$perPage){count"
-        " scenes{" + SCENE_FIELDS + "}}}",
-        {"term": term, "page": page, "perPage": per_page},
-        timeout,
-        op="searchScenes",
-        page=page,
-        per_page=per_page,
-        summarize=_page_summary("searchScenes", "scenes"),
-    )
-    return data.get("searchScenes") or {}
 
 
 def scene_detail(box, scene_id, timeout=DEFAULT_TIMEOUT):

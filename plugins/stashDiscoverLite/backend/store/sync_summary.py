@@ -41,8 +41,16 @@ def record(conn, groups, pages, rows, failed=0, partial=0, now=None):
 def read(conn):
     """The stored summary, zeros when no pass has recorded one yet."""
     row = conn.execute(
-        "SELECT at, groups_count, attempted_count, failed_count,"
-        " partial_count, pages_count, rows_count FROM sync_summary"
+        """
+        SELECT at,
+               groups_count,
+               attempted_count,
+               failed_count,
+               partial_count,
+               pages_count,
+               rows_count
+        FROM sync_summary
+        """
     ).fetchone()
     if not row:
         return {

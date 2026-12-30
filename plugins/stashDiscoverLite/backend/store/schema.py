@@ -14,6 +14,11 @@ the settings — moves forward and is never dropped. A change that reshapes an
 existing table is not additive and needs an explicit upgrade path in the
 release, not a rebuild here.
 
+Version 2 renames the hidden scene decision value from `ignored` to `hidden`
+and backfills `box_tags` names from each scene's `tags_json`, so the tag picker
+can read names without expanding every scene's JSON. Both changes are folded
+into the version 1 upgrade.
+
 Only the two link tables carry foreign keys. Every other table either outlives
 the catalog row it names (decisions, downloads, the media ledgers) or is
 written before that row exists (the entity caches, a search window), so a
@@ -24,7 +29,7 @@ import re
 
 from ..core.errors import PluginError
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS scenes (
@@ -55,6 +60,10 @@ CREATE TABLE IF NOT EXISTS scenes (
 
 CREATE INDEX IF NOT EXISTS scenes_date ON scenes(endpoint, release_date DESC);
 CREATE INDEX IF NOT EXISTS scenes_stash_key ON scenes(stash_key);
+-- The image cache's prefetch backlog counts cover URLs without reading each
+-- scene's wide row. The partial index keeps only rows that carry one.
+CREATE INDEX IF NOT EXISTS scenes_cover_url
+  ON scenes(cover_url) WHERE cover_url != '';
 -- Studio filters, counts and studio walks reach scenes by studio_id. Without
 -- this they scan the whole endpoint (the list-cover index ends in studio_id).
 CREATE INDEX IF NOT EXISTS scenes_studio
@@ -435,6 +444,44 @@ def reset(conn):
     return SCHEMA_VERSION
 
 
+def _migrate_data(conn, version):
+    """Move data written by an older version onto the current baseline."""
+    if version == 1:
+        conn.execute(
+            "UPDATE decisions SET kind='hidden' WHERE kind='ignored'"
+        )
+        conn.execute(
+            """
+            WITH elements AS (
+                SELECT s.endpoint AS endpoint,
+                       json_extract(j.value, '$.id') AS raw_id,
+                       COALESCE(
+                           json_extract(j.value, '$.name'), ''
+                       ) AS raw_name
+                FROM scenes s
+                CROSS JOIN json_each(s.tags_json) j
+                WHERE json_valid(s.tags_json)
+            ),
+            tag_rows AS (
+                SELECT endpoint,
+                       lower(trim(raw_id)) AS tag_id,
+                       MAX(raw_name) AS name
+                FROM elements
+                WHERE trim(raw_id) <> ''
+                  AND raw_name <> ''
+                GROUP BY endpoint, tag_id
+            )
+            INSERT INTO box_tags(endpoint, box_tag_id, name)
+            SELECT endpoint, tag_id, name
+            FROM tag_rows
+            WHERE true
+            ON CONFLICT(endpoint, box_tag_id) DO UPDATE SET
+                name = excluded.name
+            WHERE box_tags.name IS NULL OR box_tags.name = ''
+            """
+        )
+
+
 def ensure_schema(conn):
     """Bring the database to SCHEMA_VERSION and return the version.
 
@@ -479,6 +526,7 @@ def ensure_schema(conn):
                 version=version,
                 supported=SCHEMA_VERSION,
             )
+        _migrate_data(conn, version)
         conn.execute("PRAGMA user_version = {}".format(SCHEMA_VERSION))
         conn.commit()
         return SCHEMA_VERSION

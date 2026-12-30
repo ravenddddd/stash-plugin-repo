@@ -82,6 +82,7 @@ def _normalise(raw):
         ),
         "pathFrom": path_from,
         "pathTo": path_to,
+        "probe": _flag(raw.get("probe"), True),
         # A record written before the list change holds one group id.
         "groupIds": _list(raw.get("groupIds"))
         or ([_text(raw.get("groupId"))] if _text(raw.get("groupId")) else []),
@@ -109,6 +110,7 @@ def _builtin(cfg, provider):
         "downloadOnly": True,
         "pathFrom": "",
         "pathTo": "",
+        "probe": True,
         "groupIds": [],
         "tagIds": [],
         "sources": [],

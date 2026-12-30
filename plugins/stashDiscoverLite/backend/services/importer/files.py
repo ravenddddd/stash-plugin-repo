@@ -7,6 +7,8 @@ the one whose duration is the scene's.
 import os
 import subprocess
 
+from ..whisparr import mapping as whisparr_mapping
+
 DURATION_SLACK_SECONDS = 5
 
 
@@ -48,11 +50,7 @@ def map_path(path, mapping):
     text = str(path or "")
     if not source or not target or not text:
         return text
-    lowered = text.lower()
-    head = source.lower()
-    if lowered != head and not (
-        lowered.startswith(head + "/") or lowered.startswith(head + "\\")
-    ):
+    if not whisparr_mapping.path_under(text, source):
         return text
     return target + text[len(source) :]
 
@@ -88,9 +86,7 @@ def library_path(path, stashes):
         return ""
     for configured in stashes or []:
         head = str(configured or "").strip().rstrip("/\\")
-        if not head:
-            continue
-        if text == head or text.startswith(head + "/") or text.startswith(head + "\\"):
+        if whisparr_mapping.path_under(text, head):
             return text
     return ""
 
@@ -238,6 +234,13 @@ def select_files(entries, expected):
     return [], reason
 
 
+def row_mapping(stash, row, content_path):
+    """The mapping for one row, using current Whisparr roots when configured."""
+    read = getattr(stash, "config", None)
+    cfg = read() if callable(read) else {}
+    return whisparr_mapping.row_mapping(cfg, row, content_path)
+
+
 def row_folder(conn, stash, row):
     """(target, local, reason): the row's folder in both spellings."""
     stored = str(row.get("content_path") or "").rstrip("/\\")
@@ -245,9 +248,7 @@ def row_folder(conn, stash, row):
         stored = str(row.get("save_path") or "").rstrip("/\\")
     if not stored:
         return "", "", "no folder"
-    row_from = str(row.get("path_from") or "")
-    row_to = str(row.get("path_to") or "")
-    mapping = (row_from, row_to) if (row_from or row_to) else ("", "")
+    mapping = row_mapping(stash, row, stored)
     target = library_path(map_path(stored, mapping), stash_paths(stash))
     if not target:
         return "", "", "not in library"

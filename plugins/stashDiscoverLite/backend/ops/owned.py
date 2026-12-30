@@ -37,34 +37,39 @@ from . import mirrors
 # endpoint and its id — two sources may carry the same uuid for different
 # entities, and only the configured endpoints count here.
 _COUNT_QUERIES = {
-    "performer": (
-        "SELECT COUNT(DISTINCT ssi.scene_id)"
-        " FROM {src}.scene_stash_ids ssi"
-        " JOIN {src}.performers_scenes ps ON ps.scene_id = ssi.scene_id"
-        " JOIN {src}.performer_stash_ids l"
-        "   ON l.performer_id = ps.performer_id"
-        " WHERE lower(ssi.endpoint) IN ({marks})"
-        " AND lower(l.endpoint) IN ({marks})"
-        " AND lower(l.stash_id) IN ({idmarks})"
-    ),
-    "studio": (
-        "SELECT COUNT(DISTINCT ssi.scene_id)"
-        " FROM {src}.scene_stash_ids ssi"
-        " JOIN {src}.scenes s ON s.id = ssi.scene_id"
-        " JOIN {src}.studio_stash_ids l ON l.studio_id = s.studio_id"
-        " WHERE lower(ssi.endpoint) IN ({marks})"
-        " AND lower(l.endpoint) IN ({marks})"
-        " AND lower(l.stash_id) IN ({idmarks})"
-    ),
-    "tag": (
-        "SELECT COUNT(DISTINCT ssi.scene_id)"
-        " FROM {src}.scene_stash_ids ssi"
-        " JOIN {src}.scenes_tags stt ON stt.scene_id = ssi.scene_id"
-        " JOIN {src}.tag_stash_ids l ON l.tag_id = stt.tag_id"
-        " WHERE lower(ssi.endpoint) IN ({marks})"
-        " AND lower(l.endpoint) IN ({marks})"
-        " AND lower(l.stash_id) IN ({idmarks})"
-    ),
+    "performer": """
+        SELECT COUNT(DISTINCT ssi.scene_id)
+        FROM {src}.scene_stash_ids ssi
+        JOIN {src}.performers_scenes ps
+          ON ps.scene_id = ssi.scene_id
+        JOIN {src}.performer_stash_ids l
+          ON l.performer_id = ps.performer_id
+        WHERE lower(ssi.endpoint) IN ({marks})
+          AND lower(l.endpoint) IN ({marks})
+          AND lower(l.stash_id) IN ({idmarks})
+    """,
+    "studio": """
+        SELECT COUNT(DISTINCT ssi.scene_id)
+        FROM {src}.scene_stash_ids ssi
+        JOIN {src}.scenes s
+          ON s.id = ssi.scene_id
+        JOIN {src}.studio_stash_ids l
+          ON l.studio_id = s.studio_id
+        WHERE lower(ssi.endpoint) IN ({marks})
+          AND lower(l.endpoint) IN ({marks})
+          AND lower(l.stash_id) IN ({idmarks})
+    """,
+    "tag": """
+        SELECT COUNT(DISTINCT ssi.scene_id)
+        FROM {src}.scene_stash_ids ssi
+        JOIN {src}.scenes_tags stt
+          ON stt.scene_id = ssi.scene_id
+        JOIN {src}.tag_stash_ids l
+          ON l.tag_id = stt.tag_id
+        WHERE lower(ssi.endpoint) IN ({marks})
+          AND lower(l.endpoint) IN ({marks})
+          AND lower(l.stash_id) IN ({idmarks})
+    """,
 }
 
 
@@ -87,14 +92,17 @@ def _read_links(conn, path, endpoints):
     marks = ",".join("?" * len(endpoints))
     with stash_db.read_only(conn, path) as source:
         rows = conn.execute(
-            "SELECT DISTINCT lower(endpoint), lower(stash_id), scene_id"
-            " FROM {}.scene_stash_ids"
-            " WHERE lower(endpoint) IN ({})"
-            " AND stash_id IS NOT NULL AND stash_id <> ''"
-            " AND scene_id IS NOT NULL"
-            " ORDER BY lower(endpoint), lower(stash_id), scene_id".format(
-                source, marks
-            ),
+            """
+            SELECT DISTINCT lower(endpoint),
+                            lower(stash_id),
+                            scene_id
+            FROM {}.scene_stash_ids
+            WHERE lower(endpoint) IN ({})
+              AND stash_id IS NOT NULL
+              AND stash_id <> ''
+              AND scene_id IS NOT NULL
+            ORDER BY lower(endpoint), lower(stash_id), scene_id
+            """.format(source, marks),
             endpoints,
         ).fetchall()
     links = {}

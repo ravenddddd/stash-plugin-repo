@@ -12,11 +12,10 @@ import urllib.error
 import urllib.request
 
 from ...adapters import net
-from ...core import log
+from ...core import log, version
 from ...core.errors import PluginError
 
 RPC_PATH = "/transmission/rpc"
-TORRENT_UA = "stashDiscoverLite/1.0"
 TORRENT_MAX_BYTES = 10 * 1024 * 1024
 
 
@@ -32,7 +31,7 @@ def _fetch_torrent(url):
     request = urllib.request.Request(
         url,
         headers={
-            "User-Agent": TORRENT_UA,
+            "User-Agent": version.user_agent(),
             "Accept": "application/x-bittorrent, application/octet-stream",
         },
     )

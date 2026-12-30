@@ -446,10 +446,14 @@ class Pool:
                 "bytes": int(row[2] or 0),
             }
             for row in conn.execute(
-                "SELECT status, COUNT(*), COALESCE(SUM(bytes), 0)"
-                " FROM {table} GROUP BY status ORDER BY 2 DESC".format(
-                    table=self.table
-                )
+                """
+                SELECT status,
+                       COUNT(*),
+                       COALESCE(SUM(bytes), 0)
+                FROM {table}
+                GROUP BY status
+                ORDER BY 2 DESC
+                """.format(table=self.table)
             ).fetchall()
         ]
 

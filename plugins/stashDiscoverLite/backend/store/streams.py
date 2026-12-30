@@ -78,9 +78,11 @@ _FIELDS = (
 def get(conn, endpoint, stream):
     columns = ", ".join(name for name, _kind in _FIELDS)
     row = conn.execute(
-        "SELECT {} FROM stream_state WHERE endpoint=? AND stream=?".format(
-            columns
-        ),
+        """
+        SELECT {columns}
+        FROM stream_state
+        WHERE endpoint = ? AND stream = ?
+        """.format(columns=columns),
         (endpoint, stream),
     ).fetchone()
     if not row:
@@ -130,11 +132,16 @@ def save(conn, endpoint, stream, pages=None, total=None,
             "{0}=excluded.{0}".format(name) for name in fields
         )
         conn.execute(
-            "INSERT INTO stream_state(endpoint, stream, {columns})"
-            " VALUES(?, ?, {marks})"
-            " ON CONFLICT(endpoint, stream) DO UPDATE SET {updates}".format(
-                columns=columns, marks=marks, updates=updates
-            ),
+            """
+            INSERT INTO stream_state(
+                endpoint,
+                stream,
+                {columns}
+            )
+            VALUES(?, ?, {marks})
+            ON CONFLICT(endpoint, stream) DO UPDATE SET
+                {updates}
+            """.format(columns=columns, marks=marks, updates=updates),
             (endpoint, stream, *values),
         )
         conn.commit()

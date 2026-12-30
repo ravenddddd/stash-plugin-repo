@@ -15,11 +15,13 @@ record (`decisions`) is never part of a catalog clear — those keys survive a
 re-sync and losing them is losing the reader's work.
 """
 
+import json
 import os
 import shutil
+import sqlite3
 
 from ..core import db_lock
-from ..store import db, schema
+from ..store import db, schema, sync_state
 from ..store.cache import images, shot_cache, trailers
 from . import busy, daemons
 
@@ -37,6 +39,10 @@ CATALOG_TABLES = (
     "search_windows",
     "search_window_rows",
 )
+DB_CHECK_KEY = "db:quick_check"
+# `quick_check` reads the whole file, so a result stays fresh this long. The
+# page's refresh control asks for a forced check.
+CHECK_TTL_MS = 24 * 60 * 60 * 1000
 
 
 def _bytes(path):
@@ -46,14 +52,51 @@ def _bytes(path):
         return 0
 
 
+def _run_quick_check(conn):
+    return [
+        str(row[0])
+        for row in conn.execute("PRAGMA quick_check").fetchall()
+    ]
+
+
+def _cached_check(conn, now):
+    try:
+        fresh = sync_state.fresh_value(conn, DB_CHECK_KEY, CHECK_TTL_MS, now)
+    except sqlite3.Error:
+        return None
+    if fresh is None:
+        return None
+    try:
+        check = json.loads(fresh[1])
+    except ValueError:
+        return None
+    return [str(item) for item in check] if isinstance(check, list) else None
+
+
+def _quick_check(conn, force, now):
+    cached = _cached_check(conn, now)
+    if not force and cached is not None:
+        return cached
+    check = _run_quick_check(conn)
+    try:
+        if not conn.in_transaction and cached != check:
+            sync_state.set_value(
+                conn, DB_CHECK_KEY, json.dumps(check), now
+            )
+    except sqlite3.Error:
+        pass
+    return check
+
+
 def stats(conn, payload, _plugin_dir=None):
     """`db.stats` — the file, its pages and its health."""
+    payload = payload if isinstance(payload, dict) else {}
     path = db.db_path(_plugin_dir)
     page_size = int(conn.execute("PRAGMA page_size").fetchone()[0] or 0)
     page_count = int(conn.execute("PRAGMA page_count").fetchone()[0] or 0)
     free_pages = int(conn.execute("PRAGMA freelist_count").fetchone()[0] or 0)
     journal = str(conn.execute("PRAGMA journal_mode").fetchone()[0] or "")
-    check = [str(row[0]) for row in conn.execute("PRAGMA quick_check").fetchall()]
+    check = _quick_check(conn, payload.get("force") is True, db.now_ms())
     # The file's own migration mark, not the code's constant: a database whose
     # `user_version` lags means an upgrade did not finish, and `quick_check`
     # would still call it sound.

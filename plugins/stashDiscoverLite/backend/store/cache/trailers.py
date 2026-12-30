@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 
 from ... import PLUGIN_ID
+from ...core import version
 from ...core.jobs import has_job
 from ...services import scrapers
 from .. import db, fields
@@ -43,7 +44,6 @@ STALE_CHECK_MS = 5 * 1000
 # The single-file limit: large enough for every current source's preview.
 MAX_TRAILER_BYTES = 512 * 1024 * 1024
 TRAILER_TIMEOUT_S = 60
-TRAILER_UA = "stashDiscoverLite"
 
 
 POOL = Pool("trailer_files", DEFAULT_CACHE_MB, progress=True)
@@ -130,7 +130,7 @@ def _download(
     so far and the full length (0 when the response did not declare one).
     Returns `(size, total)` once the body is complete.
     """
-    headers = {"User-Agent": TRAILER_UA, "Accept": "video/*"}
+    headers = {"User-Agent": version.user_agent(), "Accept": "video/*"}
     for key, value in (extra_headers or {}).items():
         headers[str(key)] = str(value)
     offset = os.path.getsize(part_path) if os.path.exists(part_path) else 0
@@ -229,8 +229,15 @@ def _resolve(conn, payload, plugin_dir):
 
 def _row(conn, url):
     return conn.execute(
-        "SELECT status, error, bytes, total_bytes, accessed_at"
-        " FROM trailer_files WHERE source_url=?",
+        """
+        SELECT status,
+               error,
+               bytes,
+               total_bytes,
+               accessed_at
+        FROM trailer_files
+        WHERE source_url = ?
+        """,
         (url,),
     ).fetchone()
 

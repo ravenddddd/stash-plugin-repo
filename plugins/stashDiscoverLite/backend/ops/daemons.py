@@ -19,7 +19,6 @@ import sys
 import time
 from contextlib import contextmanager
 
-from .. import MANIFEST
 from ..core import lockfile
 from ..core.daemon_files import (
     HEARTBEATS,
@@ -30,6 +29,7 @@ from ..core.daemon_files import (
 )
 from ..core.errors import PluginError
 from ..core.lockfile import pid_alive as _pid_alive
+from ..core.version import read_version
 from ..store import db, sync_state
 
 DEFAULT_INTERVAL = 300
@@ -62,19 +62,6 @@ def _data_dir(plugin_dir):
 
 def _path(plugin_dir, name):
     return os.path.join(_data_dir(plugin_dir), name)
-
-
-def _version(plugin_dir):
-    try:
-        with open(
-            os.path.join(plugin_dir, MANIFEST), "r", encoding="utf-8"
-        ) as handle:
-            for line in handle:
-                if line.strip().startswith("version:"):
-                    return line.split(":", 1)[1].strip()
-    except OSError:
-        return ""
-    return ""
 
 
 def _read_pid(plugin_dir, name=None):
@@ -162,7 +149,7 @@ def status(conn=None, plugin_dir=None, _payload=None, role=ROLE_SYNC):
     files = _files(role)
     info = _read_pid(plugin_dir, files["pid"]) or {}
     pid = info.get("pid")
-    version = _version(plugin_dir)
+    version = read_version(plugin_dir)
     beat = 0
     owner = ""
     if conn is not None:
@@ -239,7 +226,7 @@ def start(conn, payload, plugin_dir, stash=None, role=ROLE_SYNC):
     # The key is read before the lock: a GraphQL read, not state another
     # starter could change.
     api_key = _api_key(stash)
-    version = _version(plugin_dir)
+    version = read_version(plugin_dir)
     interval = payload.get("interval_seconds")
     if not isinstance(interval, int) or interval <= 0:
         interval = DEFAULT_INTERVAL

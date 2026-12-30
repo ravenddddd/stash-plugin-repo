@@ -18,7 +18,7 @@ stash-box sources. ThePornDB, for example, is not supported.
   toolbar, filter dialog and sidebar work as they do on Stash's pages.
 - **Scene dialog.** The dialog presents the full box record for a missing
   scene, with performers, studios and tags linking to their own pages. Mark it
-  as wanted or ignored. Browse the scene's shots and trailer, with a
+  as wanted or hidden. Browse the scene's shots and trailer, with a
   configurable scraper chain. Search a chosen indexer and download a result
   through the chosen downloader, or send a StashDB scene to Whisparr.
 - **Downloads.** Find a release through an indexer (such as Jackett or
@@ -40,7 +40,8 @@ stash-box sources. ThePornDB, for example, is not supported.
   Stash process.
 - **At least one [stash-box](https://github.com/stashapp/stash-box) source,
   v0.10.0 or later.** ThePornDB is not supported: its API is not the standard
-  stash-box GraphQL schema.
+  stash-box GraphQL schema. **Use must follow the
+  [stash-box API access rules](https://discourse.stashapp.cc/t/rules-for-api-access/21336).**
 - Optional:
   - Indexer: Jackett, Prowlarr or any Torznab endpoint, for download search;
   - Downloader: qBittorrent 4.1 or later (tested on 5.x) or Transmission 4.0
@@ -49,18 +50,21 @@ stash-box sources. ThePornDB, for example, is not supported.
 
 ## Installation
 
-Add this source under **Settings → Plugins → Available Plugins → Add Source**:
+Add this source under Settings → Plugins → Available Plugins → Add Source:
 
 ```
 https://ravenddddd.github.io/stash-plugin-repo/index.yml
 ```
 
-Install **stashDiscoverLite** from the plugin manager, then reload plugins.
+Install stashDiscoverLite from the plugin manager, then reload plugins.
 
-To install without an index, download the zip from the
-[latest release](https://github.com/ravenddddd/stashDiscoverLite/releases/latest)
-and unpack it into a directory named `stashDiscoverLite` under the directory
-Stash loads plugins from.
+If you would rather not add a source, the same build is attached to the
+[latest release](https://github.com/ravenddddd/stashDiscoverLite/releases/latest).
+Unpack it into a `stashDiscoverLite` folder inside the directory Stash loads
+plugins from, then reload plugins.
+
+Developers can also build from source with `pnpm build` and copy the contents
+of `dist/` into the same folder.
 
 ## Support
 

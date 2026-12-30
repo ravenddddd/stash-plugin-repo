@@ -685,6 +685,9 @@ def stream(conn, payload, plugin_dir=None, stash=None):
     # walk is what looks like a stuck request. It never reads the source.
     decision_view = bool(states) and "normal" not in states
     covered = False
+    # An entity page's ranking tab reads the same stored ranking narrowed to
+    # the entity; the walk below still reads the source's global list.
+    ranking_scope = payload.get("owned_entity") if kind == "trend" else None
     # A criterion is a local filter over stored rows: the source fills a page
     # without knowing about it, so asking for one asks for a cache-only read.
     # The window, the state and the cache scope are the list's own and do not.
@@ -862,6 +865,7 @@ def stream(conn, payload, plugin_dir=None, stash=None):
                 missing_only=payload.get("missing_only") is True,
                 criteria=window_criteria,
                 q=None,
+                scope=ranking_scope,
             )
             if left >= target:
                 break
@@ -912,6 +916,7 @@ def stream(conn, payload, plugin_dir=None, stash=None):
                 "criteria": criteria if cached_only else window_criteria,
                 # A search is a stored-rows filter too: the source has no search.
                 "q": payload.get("q") if cached_only else None,
+                "scope": ranking_scope,
             }
             pairs = trend.page(
                 conn,

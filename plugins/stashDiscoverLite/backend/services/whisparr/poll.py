@@ -6,9 +6,10 @@ every Whisparr row, so a library with many watched rows still costs two
 requests — not one per row.
 
 The import handoff is the row's `done` state: the file Whisparr imported is
-written as `content_path`, and the existing importer maps it with the row's
-`path_from`/`path_to` pair. When automatic import is on the row goes straight
-to `importing`, which is the state the daemon's import loop picks up.
+written as `content_path`, and the importer resolves its mapping against the
+current Whisparr roots before falling back to the row's stored pair. When
+automatic import is on the row goes straight to `importing`, which is the
+state the daemon's import loop picks up.
 
 Nothing here raises to the caller: an unreachable Whisparr leaves the rows as
 they are and the next tick tries again.
@@ -25,6 +26,7 @@ from ...core.errors import PluginError
 from ...store import db, downloads
 from .. import importer
 from . import client as whisparr_service
+from . import mapping as whisparr_mapping
 
 # Released but not imported after a day: the search found nothing (yet).
 RELEASE_GRACE_MS = 24 * 60 * 60 * 1000
@@ -355,6 +357,9 @@ def refresh(conn, stash=None):
     now = db.now_ms()
     today = datetime.date.today().isoformat()
     auto_scan = settings_service.auto_scan(cfg)
+    roots = whisparr_mapping.parse_roots(
+        settings_service.text(cfg, "whisparrRoots")
+    )
     moving = False
     for row in rows:
         movie_id = str(row.get("external_id") or "")
@@ -421,7 +426,11 @@ def refresh(conn, stash=None):
                         row,
                         path,
                         size,
-                        (row.get("path_from"), row.get("path_to")),
+                        whisparr_mapping.mapping_for(
+                            path,
+                            roots,
+                            (row.get("path_from"), row.get("path_to")),
+                        ),
                         now,
                         auto_scan,
                     )
@@ -447,7 +456,8 @@ def refresh(conn, stash=None):
                 downloads.update(conn, row["scene_key"], values)
                 moving = moving or row["status"] == "importing"
                 continue
-            status = "importing" if auto_scan else "done"
+            import_enabled = int(row.get("import_enabled", 1) or 0)
+            status = "importing" if auto_scan and import_enabled else "done"
             downloads.update(
                 conn,
                 row["scene_key"],

@@ -14,14 +14,20 @@ def _today():
     return datetime.date.today().isoformat()
 
 
+def endpoint(payload):
+    """The read's endpoint, normalized the way the store keys it."""
+    value = payload.get("endpoint")
+    return value.strip().lower() if isinstance(value, str) and value else ""
+
+
 def _where(payload):
     """The read filters every view shares (`catalog.scenes`)."""
     clauses = []
     params = []
-    endpoint = payload.get("endpoint")
-    if isinstance(endpoint, str) and endpoint:
+    endpoint_value = endpoint(payload)
+    if endpoint_value:
         clauses.append("s.endpoint = ?")
-        params.append(endpoint.strip().lower())
+        params.append(endpoint_value)
     # A window's ids, so a source search's answer can be read — filtered,
     # ordered and paged — by the same store read every other list uses. An
     # empty window matches nothing, not everything.
@@ -34,10 +40,15 @@ def _where(payload):
     performer = payload.get("performer")
     if isinstance(performer, str) and performer:
         clauses.append(
-            "EXISTS (SELECT 1 FROM scene_performers sp"
-            " WHERE sp.endpoint=s.endpoint"
-            " AND sp.box_scene_id=s.box_scene_id"
-            " AND sp.box_performer_id=?)"
+            """
+            EXISTS (
+                SELECT 1
+                FROM scene_performers sp
+                WHERE sp.endpoint = s.endpoint
+                  AND sp.box_scene_id = s.box_scene_id
+                  AND sp.box_performer_id = ?
+            )
+            """
         )
         params.append(performer.strip().lower())
     studio = payload.get("studio")
@@ -59,11 +70,16 @@ def _where(payload):
         if co and target:
             clause, args = in_clause("spc.box_performer_id", co)
             clauses.append(
-                "EXISTS (SELECT 1 FROM scene_performers spc"
-                " WHERE spc.endpoint=s.endpoint"
-                " AND spc.box_scene_id=s.box_scene_id"
-                " AND {clause}"
-                " AND spc.box_performer_id <> ?)".format(clause=clause)
+                f"""
+                EXISTS (
+                    SELECT 1
+                    FROM scene_performers spc
+                    WHERE spc.endpoint = s.endpoint
+                      AND spc.box_scene_id = s.box_scene_id
+                      AND {clause}
+                      AND spc.box_performer_id <> ?
+                )
+                """
             )
             params.extend([*args, target])
         else:
@@ -73,10 +89,15 @@ def _where(payload):
     tag = payload.get("tag")
     if isinstance(tag, str) and tag:
         clauses.append(
-            "EXISTS (SELECT 1 FROM scene_tags st"
-            " WHERE st.endpoint=s.endpoint"
-            " AND st.box_scene_id=s.box_scene_id"
-            " AND st.box_tag_id=?)"
+            """
+            EXISTS (
+                SELECT 1
+                FROM scene_tags st
+                WHERE st.endpoint = s.endpoint
+                  AND st.box_scene_id = s.box_scene_id
+                  AND st.box_tag_id = ?
+            )
+            """
         )
         params.append(tag.strip().lower())
     # The reader's own ignores. A subscribed/ignored entity is one custom
@@ -84,23 +105,46 @@ def _where(payload):
     # that asked for it (`ops/entities.py`); an ignored column drops the row
     # here, so every list — the entity pages, the tab, the streams — agrees.
     clauses.append(
-        "NOT EXISTS (SELECT 1 FROM scene_performers sp"
-        " JOIN entity_states i ON i.endpoint = sp.endpoint"
-        "  AND i.kind = 'performer' AND i.box_id = sp.box_performer_id"
-        " WHERE sp.endpoint = s.endpoint"
-        "  AND sp.box_scene_id = s.box_scene_id AND i.state = 'ignored')"
+        """
+        NOT EXISTS (
+            SELECT 1
+            FROM scene_performers sp
+            JOIN entity_states i
+              ON i.endpoint = sp.endpoint
+             AND i.kind = 'performer'
+             AND i.box_id = sp.box_performer_id
+            WHERE sp.endpoint = s.endpoint
+              AND sp.box_scene_id = s.box_scene_id
+              AND i.state = 'ignored'
+        )
+        """
     )
     clauses.append(
-        "NOT EXISTS (SELECT 1 FROM entity_states i"
-        " WHERE i.endpoint = s.endpoint AND i.kind = 'studio'"
-        "  AND i.box_id = s.studio_id AND i.state = 'ignored')"
+        """
+        NOT EXISTS (
+            SELECT 1
+            FROM entity_states i
+            WHERE i.endpoint = s.endpoint
+              AND i.kind = 'studio'
+              AND i.box_id = s.studio_id
+              AND i.state = 'ignored'
+        )
+        """
     )
     clauses.append(
-        "NOT EXISTS (SELECT 1 FROM scene_tags st"
-        " JOIN entity_states i ON i.endpoint = st.endpoint"
-        "  AND i.kind = 'tag' AND i.box_id = st.box_tag_id"
-        " WHERE st.endpoint = s.endpoint"
-        "  AND st.box_scene_id = s.box_scene_id AND i.state = 'ignored')"
+        """
+        NOT EXISTS (
+            SELECT 1
+            FROM scene_tags st
+            JOIN entity_states i
+              ON i.endpoint = st.endpoint
+             AND i.kind = 'tag'
+             AND i.box_id = st.box_tag_id
+            WHERE st.endpoint = s.endpoint
+              AND st.box_scene_id = s.box_scene_id
+              AND i.state = 'ignored'
+        )
+        """
     )
     # The subscription scope: the caller resolved the followed entities into
     # box ids, and a row matches when it has one of the performers, is from one
@@ -134,10 +178,15 @@ def _where(payload):
         if performers:
             clause, extra = in_clause("sp.box_performer_id", performers)
             parts.append(
-                "EXISTS (SELECT 1 FROM scene_performers sp"
-                " WHERE sp.endpoint=s.endpoint"
-                " AND sp.box_scene_id=s.box_scene_id"
-                " AND {clause} )".format(clause=clause)
+                f"""
+                EXISTS (
+                    SELECT 1
+                    FROM scene_performers sp
+                    WHERE sp.endpoint = s.endpoint
+                      AND sp.box_scene_id = s.box_scene_id
+                      AND {clause}
+                )
+                """
             )
             args.extend(extra)
         if studios:
@@ -147,10 +196,15 @@ def _where(payload):
         if tags:
             clause, extra = in_clause("st.box_tag_id", tags)
             parts.append(
-                "EXISTS (SELECT 1 FROM scene_tags st"
-                " WHERE st.endpoint=s.endpoint"
-                " AND st.box_scene_id=s.box_scene_id"
-                " AND {clause} )".format(clause=clause)
+                f"""
+                EXISTS (
+                    SELECT 1
+                    FROM scene_tags st
+                    WHERE st.endpoint = s.endpoint
+                      AND st.box_scene_id = s.box_scene_id
+                      AND {clause}
+                )
+                """
             )
             args.extend(extra)
         clauses.append("(" + " OR ".join(parts) + ")" if parts else "0")
@@ -174,9 +228,16 @@ def _where(payload):
         today = today if isinstance(today, str) and today else _today()
         marks = ",".join("?" for _ in released)
         clauses.append(
-            "CASE WHEN (s.release_date IS NULL OR s.release_date = ''"
-            " OR s.release_date > ?) THEN 'upcoming' ELSE 'released' END"
-            " IN (" + marks + ")"
+            f"""
+            CASE
+                WHEN (
+                    s.release_date IS NULL
+                    OR s.release_date = ''
+                    OR s.release_date > ?
+                ) THEN 'upcoming'
+                ELSE 'released'
+            END IN ({marks})
+            """
         )
         params.append(today)
         params.extend(released)
@@ -187,7 +248,13 @@ def _where(payload):
     library_named = isinstance(criteria_payload.get("library"), dict)
     if payload.get("missing_only") is True and not library_named:
         clauses.append(
-            "NOT EXISTS (SELECT 1 FROM owned_keys o WHERE o.key = s.stash_key)"
+            """
+            NOT EXISTS (
+                SELECT 1
+                FROM owned_keys o
+                WHERE o.key = s.stash_key
+            )
+            """
         )
     states = criteria_filter.decision_states(payload)
     decision_sql, decision_args = criteria_filter.decision_clause(states)

@@ -25,24 +25,37 @@ IMAGE_ERROR_TTL_MS = 3600 * 1000
 POOL = Pool("image_files", DEFAULT_CACHE_MB, content_type=True)
 
 
-_MISSING_SQL = (
-    "SELECT cover_url FROM ("
-    " SELECT s.cover_url AS cover_url FROM scenes s"
-    " WHERE s.cover_url != '' AND NOT EXISTS ("
-    "   SELECT 1 FROM image_files f WHERE f.source_url = s.cover_url"
-    "   AND (f.status = 'ok' OR f.fetched_at > ?))"
-    " UNION"
-    " SELECT bp.image AS cover_url FROM box_performers bp"
-    " WHERE bp.image != '' AND NOT EXISTS ("
-    "   SELECT 1 FROM image_files f WHERE f.source_url = bp.image"
-    "   AND (f.status = 'ok' OR f.fetched_at > ?))"
-    " UNION"
-    " SELECT bs.image AS cover_url FROM box_studios bs"
-    " WHERE bs.image != '' AND NOT EXISTS ("
-    "   SELECT 1 FROM image_files f WHERE f.source_url = bs.image"
-    "   AND (f.status = 'ok' OR f.fetched_at > ?))"
-    ")"
-)
+_MISSING_SQL = """
+    SELECT cover_url
+    FROM (
+        SELECT s.cover_url AS cover_url
+        FROM scenes s
+        WHERE s.cover_url != ''
+          AND NOT EXISTS (
+            SELECT 1 FROM image_files f
+            WHERE f.source_url = s.cover_url
+              AND (f.status = 'ok' OR f.fetched_at > ?)
+        )
+        UNION
+        SELECT bp.image AS cover_url
+        FROM box_performers bp
+        WHERE bp.image != ''
+          AND NOT EXISTS (
+            SELECT 1 FROM image_files f
+            WHERE f.source_url = bp.image
+              AND (f.status = 'ok' OR f.fetched_at > ?)
+        )
+        UNION
+        SELECT bs.image AS cover_url
+        FROM box_studios bs
+        WHERE bs.image != ''
+          AND NOT EXISTS (
+            SELECT 1 FROM image_files f
+            WHERE f.source_url = bs.image
+              AND (f.status = 'ok' OR f.fetched_at > ?)
+        )
+    )
+"""
 
 
 def _missing_urls(conn, limit, now):
@@ -60,15 +73,27 @@ def _missing_urls(conn, limit, now):
 
 
 def _missing_count(conn, now):
-    row = conn.execute(
-        "SELECT COUNT(*) FROM (" + _MISSING_SQL + ")",
-        (
-            now - IMAGE_ERROR_TTL_MS,
-            now - IMAGE_ERROR_TTL_MS,
-            now - IMAGE_ERROR_TTL_MS,
-        ),
-    ).fetchone()
-    return row[0] or 0
+    """Distinct catalog URLs with no cached file or recent failure.
+
+    Counting with one set difference avoids the UNION's temporary sort over
+    every catalog URL and the per-row ledger probes.
+    """
+    cached = {
+        row[0]
+        for row in conn.execute(
+            "SELECT source_url FROM image_files"
+            " WHERE status = 'ok' OR fetched_at > ?",
+            (now - IMAGE_ERROR_TTL_MS,),
+        )
+    }
+    urls = set()
+    for sql in (
+        "SELECT cover_url FROM scenes WHERE cover_url != ''",
+        "SELECT image FROM box_performers WHERE image != ''",
+        "SELECT image FROM box_studios WHERE image != ''",
+    ):
+        urls.update(row[0] for row in conn.execute(sql))
+    return len(urls - cached)
 
 
 def missing_count(conn, now=None):

@@ -28,13 +28,16 @@ def _first_image(images):
     return ""
 
 
-def scene_input(kind, page, per_page, cutoff=None, ids=None, sort=None):
-    """The query for one stream page.
+def scene_input(
+    kind, page, per_page, cutoff=None, ids=None, sort=None, criteria=None
+):
+    """The query for one stream or search page.
 
     `kind` is `trend`, `latest`, `entity:performer`, `entity:studio` or
     `entity:tag`; an entity kind carries its ids in `ids`. `sort` overrides
     the list's own order: incremental refresh asks for `UPDATED_AT`, so the
-    newest change is page one and the watermark can stop the walk.
+    newest change is page one and the watermark can stop the walk. `criteria`
+    adds flat criteria a caller owns, such as the search field.
     """
     query = {
         "sort": sort or ("TRENDING" if kind == "trend" else "DATE"),
@@ -42,6 +45,8 @@ def scene_input(kind, page, per_page, cutoff=None, ids=None, sort=None):
         "page": page,
         "per_page": per_page,
     }
+    if isinstance(criteria, dict):
+        query.update(criteria)
     if kind.startswith("entity:"):
         entity = kind.split(":", 1)[1]
         field = ENTITY_FIELDS.get(entity)

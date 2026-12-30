@@ -63,9 +63,9 @@ def run_one(
         stored = str(row["save_path"] or "").rstrip("/\\")
     if not stored:
         return fail_row(conn, scene_key, "no folder")
-    row_from = str(row.get("path_from") or "")
-    row_to = str(row.get("path_to") or "")
-    mapping = (row_from, row_to) if (row_from or row_to) else path_map
+    mapping = files.row_mapping(stash, row, stored)
+    if not (mapping[0] or mapping[1]):
+        mapping = path_map
     endpoint, box_id = split_key(scene_key)
     if not endpoint or not box_id:
         return fail_row(conn, scene_key, "bad scene key")

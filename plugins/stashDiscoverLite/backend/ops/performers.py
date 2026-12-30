@@ -175,13 +175,15 @@ def _works_counts(conn, endpoint, ids):
     for start in range(0, len(ordered), 900):
         chunk = ordered[start:start + 900]
         marks = ",".join("?" for _ in chunk)
-        rows = conn.execute(
-            "SELECT sp.box_performer_id, COUNT(DISTINCT sp.box_scene_id)"
-            " FROM scene_performers sp"
-            " WHERE sp.endpoint=? AND sp.box_performer_id IN ({})"
-            " GROUP BY sp.box_performer_id".format(marks),
-            [endpoint, *chunk],
-        ).fetchall()
+        sql = f"""
+            SELECT sp.box_performer_id,
+                   COUNT(DISTINCT sp.box_scene_id)
+            FROM scene_performers sp
+            WHERE sp.endpoint = ?
+              AND sp.box_performer_id IN ({marks})
+            GROUP BY sp.box_performer_id
+        """
+        rows = conn.execute(sql, [endpoint, *chunk]).fetchall()
         for box_id, count in rows:
             counts[box_id] = int(count)
     return counts
@@ -379,17 +381,18 @@ def _local(conn, payload, plugin_dir, stash):
     clause, extra = in_clause("sp.box_performer_id", ids)
     clauses.append(clause)
     params.extend(extra)
-    rows = conn.execute(
-        "SELECT sp.box_performer_id, COUNT(DISTINCT sp.box_scene_id),"
-        " MAX(s.release_date)"
-        " FROM scenes s"
-        " JOIN scene_performers sp"
-        "   ON sp.endpoint = s.endpoint"
-        "  AND sp.box_scene_id = s.box_scene_id"
-        " WHERE " + " AND ".join(clauses) +
-        " GROUP BY sp.box_performer_id",
-        params,
-    ).fetchall()
+    sql = f"""
+        SELECT sp.box_performer_id,
+               COUNT(DISTINCT sp.box_scene_id),
+               MAX(s.release_date)
+        FROM scenes s
+        JOIN scene_performers sp
+          ON sp.endpoint = s.endpoint
+         AND sp.box_scene_id = s.box_scene_id
+        WHERE {" AND ".join(clauses)}
+        GROUP BY sp.box_performer_id
+    """
+    rows = conn.execute(sql, params).fetchall()
     groups = {
         row[0]: {"scene_count": int(row[1]), "newest": row[2] or ""}
         for row in rows
@@ -467,35 +470,41 @@ def _co(conn, payload, plugin_dir, stash):
     clauses.append(clause)
     params.extend(extra)
     where = " WHERE " + " AND ".join(clauses)
-    pair = (
-        " FROM scenes s"
-        " JOIN scene_performers sp1"
-        "   ON sp1.endpoint = s.endpoint"
-        "  AND sp1.box_scene_id = s.box_scene_id"
-        " JOIN scene_performers sp2"
-        "   ON sp2.endpoint = s.endpoint"
-        "  AND sp2.box_scene_id = s.box_scene_id"
-        + where
-        + " AND sp2.box_performer_id <> sp1.box_performer_id"
-    )
     # One pass over the pair join, not two: the CTE is materialized once and
     # both aggregates read it. A scene a co-star shares with two followed
     # performers is one row per (co-star, followed performer), so the totals
     # still count distinct scenes while the detail counts each pair's scenes.
-    rows = conn.execute(
-        "WITH pairs AS MATERIALIZED ("
-        " SELECT sp2.box_performer_id AS co_id,"
-        " sp1.box_performer_id AS sub_id,"
-        " s.box_scene_id AS scene_id, s.release_date AS release_date"
-        + pair
-        + ")"
-        " SELECT co_id, sub_id, COUNT(*), MAX(release_date)"
-        " FROM pairs GROUP BY co_id, sub_id"
-        " UNION ALL"
-        " SELECT co_id, NULL, COUNT(DISTINCT scene_id), MAX(release_date)"
-        " FROM pairs GROUP BY co_id",
-        params,
-    ).fetchall()
+    sql = f"""
+        WITH pairs AS MATERIALIZED (
+            SELECT sp2.box_performer_id AS co_id,
+                   sp1.box_performer_id AS sub_id,
+                   s.box_scene_id AS scene_id,
+                   s.release_date AS release_date
+            FROM scenes s
+            JOIN scene_performers sp1
+              ON sp1.endpoint = s.endpoint
+             AND sp1.box_scene_id = s.box_scene_id
+            JOIN scene_performers sp2
+              ON sp2.endpoint = s.endpoint
+             AND sp2.box_scene_id = s.box_scene_id
+            {where}
+             AND sp2.box_performer_id <> sp1.box_performer_id
+        )
+        SELECT co_id,
+               sub_id,
+               COUNT(*),
+               MAX(release_date)
+        FROM pairs
+        GROUP BY co_id, sub_id
+        UNION ALL
+        SELECT co_id,
+               NULL,
+               COUNT(DISTINCT scene_id),
+               MAX(release_date)
+        FROM pairs
+        GROUP BY co_id
+    """
+    rows = conn.execute(sql, params).fetchall()
     totals = {}
     partners = {}
     for co_id, sub_id, count, newest in rows:
@@ -665,16 +674,22 @@ def _profiles(conn, endpoint, ids):
     if not ids:
         return {}
     clause, args = in_clause("bp.box_performer_id", ids)
-    rows = conn.execute(
-        "SELECT bp.box_performer_id, COALESCE(bp.name, ''),"
-        " COALESCE(bp.image, ''), COALESCE(bp.gender, ''),"
-        " COALESCE(bp.birth_date, ''), COALESCE(bp.country, ''),"
-        " COALESCE(f.rel_path, ''), COALESCE(bp.aliases_json, '')"
-        " FROM box_performers bp"
-        " LEFT JOIN image_files f ON f.source_url = bp.image"
-        " WHERE bp.endpoint=? AND " + clause,
-        [endpoint, *args],
-    ).fetchall()
+    sql = f"""
+        SELECT bp.box_performer_id,
+               COALESCE(bp.name, ''),
+               COALESCE(bp.image, ''),
+               COALESCE(bp.gender, ''),
+               COALESCE(bp.birth_date, ''),
+               COALESCE(bp.country, ''),
+               COALESCE(f.rel_path, ''),
+               COALESCE(bp.aliases_json, '')
+        FROM box_performers bp
+        LEFT JOIN image_files f
+          ON f.source_url = bp.image
+        WHERE bp.endpoint = ?
+          AND {clause}
+    """
+    rows = conn.execute(sql, [endpoint, *args]).fetchall()
 
     def aliases(text):
         try:

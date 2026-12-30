@@ -10,8 +10,18 @@ from . import db
 
 def get(conn, endpoint):
     row = conn.execute(
-        "SELECT endpoint, status, version, build_type, detail, probed_at,"
-        " failures, retry_at FROM source_caps WHERE endpoint=?",
+        """
+        SELECT endpoint,
+               status,
+               version,
+               build_type,
+               detail,
+               probed_at,
+               failures,
+               retry_at
+        FROM source_caps
+        WHERE endpoint = ?
+        """,
         (endpoint,),
     ).fetchone()
     if not row:

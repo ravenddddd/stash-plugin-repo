@@ -14,6 +14,22 @@ import json
 INLINE_LIMIT = 400
 
 
+def escape_like(value):
+    """Escape a literal SQL LIKE/ILIKE term's wildcard characters."""
+    return (
+        str(value)
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+
+
+def reset_temp(conn, name, ddl):
+    """Create a temp table if needed and clear a prior read's rows."""
+    conn.execute(ddl)
+    conn.execute("DELETE FROM temp." + name)
+
+
 def in_clause(column, values, negate=False):
     """`(sql, params)` for `column IN values` (`NOT IN` when `negate`).
 
