@@ -1,0 +1,17 @@
+- id: mangaTools
+  name: Manga Tools
+  metadata:
+    description: Manage manga galleries. It adds manga fields and other gallery tools to Stash, and replaces its lightbox with a configurable reader.
+  version: 1.3.0-0a1b72c
+  date: 2026-12-28 14:05:45
+  path: mangaTools.zip
+  sha256: 4a5ac80e6955aeb8b8fe50d1e834d0f877c6e75c7cb29ce52be646c77973dd9e
+
+- id: stashDiscoverLite
+  name: stashDiscoverLite
+  metadata:
+    description: Finds scenes on your stash-box sources that your library doesn't own yet. Subscribe to performers, studios and tags, browse each scene's full box record, search indexers, and hand a result to a downloader or Whisparr, with everything stored on the Stash host. A fork of k6cc's stashDiscover.
+  version: 1.1.0-f0442fd
+  date: 2026-12-30 15:11:52
+  path: stashDiscoverLite.zip
+  sha256: 7e8cff9dc0bb29c573f1b79c69269c4bf11853549742de4e978f3c918e886812
